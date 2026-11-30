@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Heart, ListMusic } from 'lucide-react-native';
 import { strackthatApi } from '../../src/api/client';
 import { TrackRow } from '../../src/components/TrackRow';
@@ -18,6 +18,7 @@ import { brutalCardStyle } from '../../src/theme/themes';
 import { Playlist, Track } from '../../src/types/music';
 
 export default function LibraryScreen() {
+  const insets = useSafeAreaInsets();
   const theme = useSettingsStore((s) => s.getTheme());
   const { currentTrack, playTrack } = usePlayerStore();
 
@@ -36,7 +37,7 @@ export default function LibraryScreen() {
       setLiked(likedData);
       setPlaylists(playlistData);
     } catch {
-      // Keep previous state on transient network error
+      // keep previous state
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -47,6 +48,8 @@ export default function LibraryScreen() {
     loadData();
   }, [loadData]);
 
+  const bottomPad = 156 + Math.max(insets.bottom, 10);
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
       <View style={styles.container}>
@@ -56,18 +59,21 @@ export default function LibraryScreen() {
           <Pressable
             onPress={() => setTab('liked')}
             style={[
-              brutalCardStyle(theme),
+              brutalCardStyle(theme, tab === 'liked' ? theme.accentPink : theme.borderSoft),
               styles.switchBtn,
-              { backgroundColor: tab === 'liked' ? theme.accentPink : theme.surface },
+              {
+                backgroundColor: tab === 'liked' ? theme.accentPink : theme.surface,
+                borderColor: tab === 'liked' ? '#09090B' : theme.borderSoft,
+              },
             ]}
           >
             <Heart
-              size={16}
-              color={tab === 'liked' ? '#0A0A0A' : theme.text}
-              fill={tab === 'liked' ? '#0A0A0A' : 'transparent'}
+              size={15}
+              color={tab === 'liked' ? '#09090B' : theme.text}
+              fill={tab === 'liked' ? '#09090B' : 'transparent'}
               strokeWidth={2.5}
             />
-            <Text style={[styles.switchText, { color: tab === 'liked' ? '#0A0A0A' : theme.text }]}>
+            <Text style={[styles.switchText, { color: tab === 'liked' ? '#09090B' : theme.text }]}>
               ME GUSTA ({liked.length})
             </Text>
           </Pressable>
@@ -75,18 +81,21 @@ export default function LibraryScreen() {
           <Pressable
             onPress={() => setTab('playlists')}
             style={[
-              brutalCardStyle(theme),
+              brutalCardStyle(theme, tab === 'playlists' ? theme.accentCyan : theme.borderSoft),
               styles.switchBtn,
-              { backgroundColor: tab === 'playlists' ? theme.accentCyan : theme.surface },
+              {
+                backgroundColor: tab === 'playlists' ? theme.accentCyan : theme.surface,
+                borderColor: tab === 'playlists' ? '#09090B' : theme.borderSoft,
+              },
             ]}
           >
             <ListMusic
-              size={16}
-              color={tab === 'playlists' ? '#0A0A0A' : theme.text}
+              size={15}
+              color={tab === 'playlists' ? '#09090B' : theme.text}
               strokeWidth={2.5}
             />
             <Text
-              style={[styles.switchText, { color: tab === 'playlists' ? '#0A0A0A' : theme.text }]}
+              style={[styles.switchText, { color: tab === 'playlists' ? '#09090B' : theme.text }]}
             >
               PLAYLISTS ({playlists.length})
             </Text>
@@ -110,7 +119,7 @@ export default function LibraryScreen() {
                 }}
               />
             }
-            contentContainerStyle={{ paddingBottom: 140 }}
+            contentContainerStyle={{ paddingBottom: bottomPad }}
             ListEmptyComponent={
               <Text style={[styles.empty, { color: theme.textMuted }]}>
                 Todavía no tienes canciones en "Me gusta". Haz swipe a la izquierda en Modo Swipe para añadirlas.
@@ -137,7 +146,7 @@ export default function LibraryScreen() {
                 }}
               />
             }
-            contentContainerStyle={{ paddingBottom: 140 }}
+            contentContainerStyle={{ paddingBottom: bottomPad }}
             ListEmptyComponent={
               <Text style={[styles.empty, { color: theme.textMuted }]}>
                 Usa el script Python en scripts/spotify-export para importar tus playlists de Spotify aquí.
@@ -177,7 +186,7 @@ export default function LibraryScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   container: { flex: 1, padding: 16 },
-  title: { fontSize: 20, fontWeight: '900', marginBottom: 14 },
+  title: { fontSize: 20, fontWeight: '900', marginBottom: 14, letterSpacing: 0.4 },
   switchRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
   switchBtn: {
     flex: 1,
@@ -201,10 +210,10 @@ const styles = StyleSheet.create({
   sourceTag: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderWidth: 2,
-    borderColor: '#0A0A0A',
-    borderRadius: 2,
+    borderWidth: 1.5,
+    borderColor: '#09090B',
+    borderRadius: 3,
   },
-  sourceText: { fontSize: 10, fontWeight: '900', color: '#0A0A0A' },
+  sourceText: { fontSize: 10, fontWeight: '900', color: '#09090B' },
   playlistSub: { fontSize: 12, fontWeight: '600' },
 });

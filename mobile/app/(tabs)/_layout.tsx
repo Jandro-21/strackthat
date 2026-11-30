@@ -1,12 +1,17 @@
 import React from 'react';
 import { View } from 'react-native';
 import { Tabs } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Disc3, Flame, Heart, Search, SlidersHorizontal } from 'lucide-react-native';
 import { MiniPlayer } from '../../src/components/MiniPlayer';
 import { useSettingsStore } from '../../src/store/useSettingsStore';
 
 export default function TabsLayout() {
   const theme = useSettingsStore((s) => s.getTheme());
+  const insets = useSafeAreaInsets();
+
+  const bottomInset = Math.max(insets.bottom, 10);
+  const tabBarHeight = 60 + bottomInset;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -15,17 +20,18 @@ export default function TabsLayout() {
           headerShown: false,
           tabBarStyle: {
             backgroundColor: theme.surface,
-            borderTopWidth: 2.5,
-            borderTopColor: theme.border,
-            height: 66,
-            paddingBottom: 8,
-            paddingTop: 6,
+            borderTopWidth: 2,
+            borderTopColor: theme.borderSoft,
+            height: tabBarHeight,
+            paddingBottom: bottomInset,
+            paddingTop: 8,
           },
           tabBarActiveTintColor: theme.accentLime,
           tabBarInactiveTintColor: theme.textMuted,
           tabBarLabelStyle: {
-            fontSize: 11,
+            fontSize: 10,
             fontWeight: '900',
+            letterSpacing: 0.4,
             textTransform: 'uppercase',
           },
         }}
@@ -34,28 +40,28 @@ export default function TabsLayout() {
           name="index"
           options={{
             title: 'Mixes',
-            tabBarIcon: ({ color, size }) => <Disc3 size={size} color={color} strokeWidth={2.5} />,
+            tabBarIcon: ({ color, size }) => <Disc3 size={size - 2} color={color} strokeWidth={2.5} />,
           }}
         />
         <Tabs.Screen
           name="swipe"
           options={{
             title: 'Swipe',
-            tabBarIcon: ({ color, size }) => <Flame size={size} color={color} strokeWidth={2.5} />,
+            tabBarIcon: ({ color, size }) => <Flame size={size - 2} color={color} strokeWidth={2.5} />,
           }}
         />
         <Tabs.Screen
           name="search"
           options={{
             title: 'Buscar',
-            tabBarIcon: ({ color, size }) => <Search size={size} color={color} strokeWidth={2.5} />,
+            tabBarIcon: ({ color, size }) => <Search size={size - 2} color={color} strokeWidth={2.5} />,
           }}
         />
         <Tabs.Screen
           name="library"
           options={{
             title: 'Me Gusta',
-            tabBarIcon: ({ color, size }) => <Heart size={size} color={color} strokeWidth={2.5} />,
+            tabBarIcon: ({ color, size }) => <Heart size={size - 2} color={color} strokeWidth={2.5} />,
           }}
         />
         <Tabs.Screen
@@ -63,7 +69,7 @@ export default function TabsLayout() {
           options={{
             title: 'Ajustes',
             tabBarIcon: ({ color, size }) => (
-              <SlidersHorizontal size={size} color={color} strokeWidth={2.5} />
+              <SlidersHorizontal size={size - 2} color={color} strokeWidth={2.5} />
             ),
           }}
         />
@@ -71,7 +77,7 @@ export default function TabsLayout() {
 
       <View
         pointerEvents="box-none"
-        style={{ position: 'absolute', left: 0, right: 0, bottom: 68 }}
+        style={{ position: 'absolute', left: 0, right: 0, bottom: tabBarHeight + 8 }}
       >
         <MiniPlayer />
       </View>

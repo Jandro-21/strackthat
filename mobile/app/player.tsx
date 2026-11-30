@@ -1,5 +1,13 @@
-import React from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  LayoutChangeEvent,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
@@ -30,17 +38,25 @@ export default function FullPlayerModal() {
   const {
     currentTrack,
     isPlaying,
+    isBuffering,
     positionSec,
     durationSec,
+    playbackError,
+    playTrack,
     togglePlayPause,
     playNext,
     playPrevious,
     seekTo,
   } = usePlayerStore();
 
+  const [barWidth, setBarWidth] = useState(1);
+
   if (!currentTrack) {
     return (
-      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg, justifyContent: 'center', alignItems: 'center' }]}>
+      <SafeAreaView
+        style={[styles.safe, { backgroundColor: theme.bg, justifyContent: 'center', alignItems: 'center' }]}
+        edges={['top', 'bottom']}
+      >
         <Text style={{ color: theme.text, fontWeight: '900' }}>No hay ninguna canción sonando</Text>
       </SafeAreaView>
     );
@@ -49,7 +65,7 @@ export default function FullPlayerModal() {
   const pct = durationSec > 0 ? Math.min(100, (positionSec / durationSec) * 100) : 0;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
       <View style={styles.container}>
         <View style={styles.topRow}>
           <Pressable
@@ -58,16 +74,18 @@ export default function FullPlayerModal() {
           >
             <ChevronDown size={22} color={theme.text} strokeWidth={2.5} />
           </Pressable>
-          <View style={[styles.badge, { backgroundColor: theme.accentYellow, borderColor: theme.border }]}>
-            <Text style={styles.badgeText}>STRACKTHAT • SEGUNDO PLANO ACTIVO</Text>
+          <View style={[styles.badge, { backgroundColor: theme.accentYellow }]}>
+            <Text style={styles.badgeText}>STRACKTHAT • SEGUNDO PLANO</Text>
           </View>
           <Pressable
             onPress={() =>
-              strackthatApi.sendSwipeAction(currentTrack.videoId, 'LEFT', currentTrack).catch(() => undefined)
+              strackthatApi
+                .sendSwipeAction(currentTrack.videoId, 'LEFT', currentTrack)
+                .catch(() => undefined)
             }
-            style={[brutalCardStyle(theme), styles.iconBtn, { backgroundColor: theme.accentPink }]}
+            style={[brutalCardStyle(theme), styles.iconBtn, { backgroundColor: theme.accentPink, borderColor: '#09090B' }]}
           >
-            <Heart size={20} color="#0A0A0A" strokeWidth={2.5} />
+            <Heart size={19} color="#09090B" strokeWidth={2.5} />
           </Pressable>
         </View>
 
@@ -82,58 +100,76 @@ export default function FullPlayerModal() {
           <Text numberOfLines={1} style={[styles.artist, { color: theme.textMuted }]}>
             {currentTrack.artist}
           </Text>
+          {playbackError ? (
+            <Pressable onPress={() => playTrack(currentTrack)} style={styles.errorPill}>
+              <Text style={[styles.errorText, { color: theme.accentPink }]}>
+                {playbackError} (Toca para reintentar)
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
 
-        {/* Progress Bar */}
+        {/* Seekable Progress Bar */}
         <View style={styles.progressSection}>
-          <View style={[styles.barTrack, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+          <Pressable
+            onLayout={(e: LayoutChangeEvent) => setBarWidth(Math.max(1, e.nativeEvent.layout.width))}
+            onPress={(e) => {
+              const ratio = Math.min(1, Math.max(0, e.nativeEvent.locationX / barWidth));
+              seekTo(ratio * durationSec);
+            }}
+            style={[
+              styles.barTrack,
+              { backgroundColor: theme.surfaceAlt, borderColor: theme.borderSoft },
+            ]}
+          >
             <View style={[styles.barFill, { width: `${pct}%`, backgroundColor: theme.accentLime }]} />
-          </View>
+          </Pressable>
           <View style={styles.timeRow}>
             <Text style={[styles.timeText, { color: theme.textMuted }]}>{formatSec(positionSec)}</Text>
             <Text style={[styles.timeText, { color: theme.textMuted }]}>{formatSec(durationSec)}</Text>
           </View>
         </View>
 
-        {/* Playback Controls */}
         <View style={styles.controls}>
           <Pressable
             onPress={() => seekTo(positionSec - 10)}
             style={[brutalCardStyle(theme), styles.smallCtrl, { backgroundColor: theme.surface }]}
           >
-            <RotateCcw size={20} color={theme.text} strokeWidth={2.5} />
+            <RotateCcw size={19} color={theme.text} strokeWidth={2.5} />
           </Pressable>
 
           <Pressable
             onPress={playPrevious}
-            style={[brutalCardStyle(theme), styles.medCtrl, { backgroundColor: theme.accentCyan }]}
+            style={[brutalCardStyle(theme), styles.medCtrl, { backgroundColor: theme.accentCyan, borderColor: '#09090B' }]}
           >
-            <SkipBack size={22} color="#0A0A0A" strokeWidth={2.5} />
+            <SkipBack size={21} color="#09090B" strokeWidth={2.5} />
           </Pressable>
 
           <Pressable
             onPress={togglePlayPause}
-            style={[brutalCardStyle(theme), styles.bigCtrl, { backgroundColor: theme.accentLime }]}
+            style={[brutalCardStyle(theme), styles.bigCtrl, { backgroundColor: theme.accentLime, borderColor: '#09090B' }]}
           >
-            {isPlaying ? (
-              <Pause size={30} color="#0A0A0A" strokeWidth={2.5} />
+            {isBuffering && !isPlaying ? (
+              <ActivityIndicator size="large" color="#09090B" />
+            ) : isPlaying ? (
+              <Pause size={28} color="#09090B" strokeWidth={2.5} />
             ) : (
-              <Play size={30} color="#0A0A0A" fill="#0A0A0A" strokeWidth={2.5} />
+              <Play size={28} color="#09090B" fill="#09090B" strokeWidth={2.5} />
             )}
           </Pressable>
 
           <Pressable
             onPress={playNext}
-            style={[brutalCardStyle(theme), styles.medCtrl, { backgroundColor: theme.accentCyan }]}
+            style={[brutalCardStyle(theme), styles.medCtrl, { backgroundColor: theme.accentCyan, borderColor: '#09090B' }]}
           >
-            <SkipForward size={22} color="#0A0A0A" strokeWidth={2.5} />
+            <SkipForward size={21} color="#09090B" strokeWidth={2.5} />
           </Pressable>
 
           <Pressable
             onPress={() => seekTo(positionSec + 10)}
             style={[brutalCardStyle(theme), styles.smallCtrl, { backgroundColor: theme.surface }]}
           >
-            <RotateCw size={20} color={theme.text} strokeWidth={2.5} />
+            <RotateCw size={19} color={theme.text} strokeWidth={2.5} />
           </Pressable>
         </View>
       </View>
@@ -143,23 +179,31 @@ export default function FullPlayerModal() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  container: { flex: 1, padding: 20, justifyContent: 'space-between' },
+  container: { flex: 1, paddingHorizontal: 20, paddingVertical: 14, justifyContent: 'space-between' },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   iconBtn: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
-  badge: { borderWidth: 2, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 2 },
-  badgeText: { fontSize: 10, fontWeight: '900', color: '#0A0A0A' },
-  artWrap: { overflow: 'hidden', alignSelf: 'center', width: '100%', maxWidth: 340 },
+  badge: {
+    borderWidth: 1.5,
+    borderColor: '#09090B',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 4,
+  },
+  badgeText: { fontSize: 10, fontWeight: '900', color: '#09090B', letterSpacing: 0.5 },
+  artWrap: { overflow: 'hidden', alignSelf: 'center', width: '100%', maxWidth: 320 },
   artwork: { width: '100%', aspectRatio: 1 },
   meta: { gap: 4 },
-  title: { fontSize: 22, fontWeight: '900' },
-  artist: { fontSize: 15, fontWeight: '700' },
+  title: { fontSize: 21, fontWeight: '900', letterSpacing: -0.3 },
+  artist: { fontSize: 14, fontWeight: '700' },
+  errorPill: { marginTop: 4 },
+  errorText: { fontSize: 12, fontWeight: '800' },
   progressSection: { gap: 6 },
-  barTrack: { height: 12, borderWidth: 2, borderRadius: 2, overflow: 'hidden' },
+  barTrack: { height: 14, borderWidth: 1.5, borderRadius: 4, overflow: 'hidden' },
   barFill: { height: '100%' },
   timeRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  timeText: { fontSize: 12, fontWeight: '800' },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingBottom: 10 },
+  timeText: { fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingBottom: 6 },
   smallCtrl: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   medCtrl: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center' },
-  bigCtrl: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center' },
+  bigCtrl: { width: 70, height: 70, alignItems: 'center', justifyContent: 'center' },
 });

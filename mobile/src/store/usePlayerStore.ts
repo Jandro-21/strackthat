@@ -8,13 +8,16 @@ interface PlayerState {
   queue: Track[];
   queueIndex: number;
   isPlaying: boolean;
+  isBuffering: boolean;
   positionSec: number;
   durationSec: number;
+  playbackError: string | null;
   playTrack: (track: Track, newQueue?: Track[]) => Promise<void>;
   togglePlayPause: () => void;
   playNext: () => Promise<void>;
   playPrevious: () => Promise<void>;
   seekTo: (seconds: number) => Promise<void>;
+  clearError: () => void;
 }
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
@@ -22,11 +25,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   queue: [],
   queueIndex: -1,
   isPlaying: false,
+  isBuffering: false,
   positionSec: 0,
   durationSec: 0,
+  playbackError: null,
 
   playTrack: async (track, newQueue) => {
-    const queue = newQueue && newQueue.length > 0 ? newQueue : get().queue.length > 0 ? get().queue : [track];
+    const queue =
+      newQueue && newQueue.length > 0
+        ? newQueue
+        : get().queue.length > 0
+          ? get().queue
+          : [track];
     const idx = queue.findIndex((t) => t.videoId === track.videoId);
     const resolvedQueue = idx >= 0 ? queue : [track, ...queue];
     const resolvedIndex = idx >= 0 ? idx : 0;
@@ -36,22 +46,34 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       queue: resolvedQueue,
       queueIndex: resolvedIndex,
       isPlaying: true,
+      isBuffering: true,
       positionSec: 0,
       durationSec: track.durationMs / 1000,
+      playbackError: null,
     });
 
     strackthatApi.recordPlay(track).catch(() => undefined);
 
-    await audioEngine.playTrack(track, (status) => {
-      set({
-        isPlaying: status.playing,
-        positionSec: status.currentTimeSec,
-        durationSec: status.durationSec > 0 ? status.durationSec : track.durationMs / 1000,
+    try {
+      await audioEngine.playTrack(track, (status) => {
+        set({
+          isPlaying: status.playing,
+          isBuffering: status.isBuffering,
+          positionSec: status.currentTimeSec,
+          durationSec: status.durationSec > 0 ? status.durationSec : track.durationMs / 1000,
+          playbackError: status.error ?? null,
+        });
+        if (status.didJustFinish) {
+          get().playNext().catch(() => undefined);
+        }
       });
-      if (status.didJustFinish) {
-        get().playNext().catch(() => undefined);
-      }
-    });
+    } catch (err) {
+      set({
+        isPlaying: false,
+        isBuffering: false,
+        playbackError: err instanceof Error ? err.message : 'Error al reproducir la canción',
+      });
+    }
   },
 
   togglePlayPause: () => {
@@ -82,4 +104,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     await audioEngine.seekMain(seconds);
     set({ positionSec: seconds });
   },
+
+  clearError: () => set({ playbackError: null }),
 }));

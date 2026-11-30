@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Check, KeyRound, Palette, Server, UserCheck } from 'lucide-react-native';
 import { strackthatApi } from '../../src/api/client';
@@ -10,13 +10,14 @@ import { useSettingsStore } from '../../src/store/useSettingsStore';
 import { BackgroundThemeId, brutalCardStyle, STRACK_THEMES } from '../../src/theme/themes';
 
 const THEME_OPTIONS: { id: BackgroundThemeId; label: string; previewBg: string; previewBorder: string }[] = [
-  { id: 'black', label: 'Negro (Defecto)', previewBg: '#0A0A0A', previewBorder: '#FFFFFF' },
-  { id: 'white', label: 'Blanco', previewBg: '#F7F7F2', previewBorder: '#000000' },
-  { id: 'darkBlue', label: 'Azul Oscuro', previewBg: '#081126', previewBorder: '#00E5FF' },
+  { id: 'black', label: 'Negro (Defecto)', previewBg: '#09090B', previewBorder: '#FAFAFA' },
+  { id: 'white', label: 'Blanco', previewBg: '#F4F3EC', previewBorder: '#09090B' },
+  { id: 'darkBlue', label: 'Azul Oscuro', previewBg: '#071024', previewBorder: '#38BDF8' },
 ];
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { themeId, apiUrl, setThemeId, setApiUrl } = useSettingsStore();
   const theme = STRACK_THEMES[themeId];
   const { email, displayName, accounts, activeAccountId, logout } = useAuthStore();
@@ -28,7 +29,7 @@ export default function SettingsScreen() {
 
   const handleSaveUrl = async () => {
     await setApiUrl(draftApiUrl);
-    Alert.alert('Guardado', 'URL del backend Kotlin actualizada.');
+    Alert.alert('Guardado', 'URL del servidor actualizada.');
   };
 
   const handleBindCookie = async () => {
@@ -44,7 +45,12 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: 156 + Math.max(insets.bottom, 10) },
+        ]}
+      >
         <Text style={[styles.headerTitle, { color: theme.text }]}>AJUSTES DE STRACKTHAT</Text>
 
         {/* Tema Neobrutalista */}
@@ -66,19 +72,19 @@ export default function SettingsScreen() {
                     {
                       backgroundColor: opt.previewBg,
                       borderColor: selected ? theme.accentLime : opt.previewBorder,
-                      borderWidth: selected ? 3.5 : 2,
+                      borderWidth: selected ? 3 : 1.5,
                     },
                   ]}
                 >
                   {selected ? (
                     <View style={[styles.checkBadge, { backgroundColor: theme.accentLime }]}>
-                      <Check size={12} color="#0A0A0A" strokeWidth={3} />
+                      <Check size={12} color="#09090B" strokeWidth={3} />
                     </View>
                   ) : null}
                   <Text
                     style={[
                       styles.themeLabel,
-                      { color: opt.id === 'white' ? '#0A0A0A' : '#FFFFFF' },
+                      { color: opt.id === 'white' ? '#09090B' : '#FFFFFF' },
                     ]}
                   >
                     {opt.label}
@@ -115,16 +121,16 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* Cookie InnerTube (opcional estilo Metrolist) */}
+        {/* Cookie manual opcional */}
         <View style={[brutalCardStyle(theme), styles.section, { backgroundColor: theme.surface }]}>
           <View style={styles.sectionHead}>
             <KeyRound size={18} color={theme.accentYellow} strokeWidth={2.5} />
             <Text style={[styles.sectionTitle, { color: theme.text }]}>
-              SESIÓN INNERTUBE (ESTILO METROLIST)
+              VINCULAR COOKIE MANUAL (OPCIONAL)
             </Text>
           </View>
           <Text style={[styles.infoText, { color: theme.textMuted }]}>
-            Pega tus cookies de music.youtube.com (SAPISID) si quieres sincronizar tus "Me gusta" y Mixes privados directamente con YouTube Music.
+            Si prefieres no usar el login web integrado, puedes pegar aquí tus cookies de music.youtube.com (SAPISID).
           </Text>
           <TextInput
             value={ytCookie}
@@ -135,7 +141,7 @@ export default function SettingsScreen() {
               styles.input,
               {
                 backgroundColor: theme.surfaceAlt,
-                borderColor: theme.border,
+                borderColor: theme.borderSoft,
                 color: theme.text,
               },
             ]}
@@ -147,14 +153,14 @@ export default function SettingsScreen() {
           />
         </View>
 
-        {/* URL del Backend Kotlin */}
+        {/* URL del Backend */}
         <View style={[brutalCardStyle(theme), styles.section, { backgroundColor: theme.surface }]}>
           <View style={styles.sectionHead}>
             <Server size={18} color={theme.accentPink} strokeWidth={2.5} />
-            <Text style={[styles.sectionTitle, { color: theme.text }]}>SERVIDOR BACKEND KOTLIN</Text>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>SERVIDOR BACKEND</Text>
           </View>
           <Text style={[styles.infoText, { color: theme.textMuted }]}>
-            En móvil físico con Expo Go, usa la IP local de tu PC (ej. http://192.168.1.50:8080).
+            Por defecto conectado a Cloudflare Workers. Puedes cambiarlo a tu backend Kotlin local si lo prefieres.
           </Text>
           <TextInput
             value={draftApiUrl}
@@ -165,7 +171,7 @@ export default function SettingsScreen() {
               styles.input,
               {
                 backgroundColor: theme.surfaceAlt,
-                borderColor: theme.border,
+                borderColor: theme.borderSoft,
                 color: theme.text,
               },
             ]}
@@ -179,16 +185,16 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  content: { padding: 16, paddingBottom: 140, gap: 16 },
-  headerTitle: { fontSize: 20, fontWeight: '900' },
+  content: { padding: 16, gap: 16 },
+  headerTitle: { fontSize: 20, fontWeight: '900', letterSpacing: 0.4 },
   section: { padding: 14, gap: 12 },
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  sectionTitle: { fontSize: 14, fontWeight: '900' },
+  sectionTitle: { fontSize: 13, fontWeight: '900', letterSpacing: 0.4 },
   themeGrid: { flexDirection: 'row', gap: 10 },
   themeCard: {
     flex: 1,
     height: 76,
-    borderRadius: 4,
+    borderRadius: 6,
     padding: 8,
     justifyContent: 'flex-end',
   },
@@ -198,15 +204,15 @@ const styles = StyleSheet.create({
     right: 6,
     width: 20,
     height: 20,
-    borderRadius: 2,
+    borderRadius: 3,
     alignItems: 'center',
     justifyContent: 'center',
   },
   themeLabel: { fontSize: 11, fontWeight: '900', textTransform: 'uppercase' },
   infoText: { fontSize: 12, fontWeight: '600', lineHeight: 18 },
   input: {
-    borderWidth: 2,
-    borderRadius: 2,
+    borderWidth: 1.5,
+    borderRadius: 4,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13,

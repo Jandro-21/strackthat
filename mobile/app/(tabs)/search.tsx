@@ -8,7 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Search as SearchIcon } from 'lucide-react-native';
 import { strackthatApi } from '../../src/api/client';
 import { TrackRow } from '../../src/components/TrackRow';
@@ -18,6 +18,7 @@ import { brutalCardStyle } from '../../src/theme/themes';
 import { Track } from '../../src/types/music';
 
 export default function SearchScreen() {
+  const insets = useSafeAreaInsets();
   const theme = useSettingsStore((s) => s.getTheme());
   const { currentTrack, playTrack } = usePlayerStore();
 
@@ -60,16 +61,20 @@ export default function SearchScreen() {
             placeholderTextColor={theme.textMuted}
             returnKeyType="search"
             style={[
-              brutalCardStyle(theme),
+              brutalCardStyle(theme, theme.borderSoft),
               styles.input,
-              { backgroundColor: theme.surface, color: theme.text },
+              { backgroundColor: theme.surface, borderColor: theme.borderSoft, color: theme.text },
             ]}
           />
           <Pressable
             onPress={runSearch}
-            style={[brutalCardStyle(theme), styles.searchBtn, { backgroundColor: theme.accentLime }]}
+            style={[
+              brutalCardStyle(theme),
+              styles.searchBtn,
+              { backgroundColor: theme.accentLime, borderColor: '#09090B' },
+            ]}
           >
-            <SearchIcon size={20} color="#0A0A0A" strokeWidth={2.5} />
+            <SearchIcon size={20} color="#09090B" strokeWidth={2.5} />
           </Pressable>
         </View>
 
@@ -81,7 +86,10 @@ export default function SearchScreen() {
           <FlatList
             data={results}
             keyExtractor={(item) => item.videoId}
-            contentContainerStyle={{ paddingBottom: 140, paddingTop: 10 }}
+            contentContainerStyle={{
+              paddingBottom: 156 + Math.max(insets.bottom, 10),
+              paddingTop: 8,
+            }}
             ListEmptyComponent={
               <Text style={[styles.empty, { color: theme.textMuted }]}>
                 Escribe un artista o tema para buscar en el catálogo de YouTube Music.
@@ -103,23 +111,10 @@ export default function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-  },
-  container: {
-    flex: 1,
-    padding: 16,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '900',
-    marginBottom: 12,
-  },
-  searchRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 12,
-  },
+  safe: { flex: 1 },
+  container: { flex: 1, padding: 16 },
+  title: { fontSize: 20, fontWeight: '900', marginBottom: 12, letterSpacing: 0.4 },
+  searchRow: { flexDirection: 'row', gap: 10, marginBottom: 10 },
   input: {
     flex: 1,
     paddingHorizontal: 14,
@@ -127,18 +122,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
   },
-  searchBtn: {
-    width: 50,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  center: {
-    paddingTop: 40,
-  },
-  empty: {
-    marginTop: 24,
-    fontSize: 13,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
+  searchBtn: { width: 50, alignItems: 'center', justifyContent: 'center' },
+  center: { paddingTop: 40 },
+  empty: { marginTop: 28, fontSize: 13, fontWeight: '600', textAlign: 'center' },
 });

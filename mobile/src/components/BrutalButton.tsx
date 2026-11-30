@@ -24,7 +24,7 @@ export function BrutalButton({
 }: BrutalButtonProps) {
   const theme = useSettingsStore((s) => s.getTheme());
   const background = bgColor ?? theme.accentLime;
-  const fg = textColor ?? '#0A0A0A';
+  const fg = textColor ?? '#09090B';
 
   return (
     <Pressable
@@ -35,6 +35,7 @@ export function BrutalButton({
         styles.btn,
         {
           backgroundColor: background,
+          borderColor: '#09090B',
           opacity: disabled ? 0.5 : 1,
           transform: pressed
             ? [{ translateX: 2 }, { translateY: 2 }]
@@ -59,9 +60,9 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   label: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '900',
-    letterSpacing: 0.8,
+    letterSpacing: 0.7,
     textTransform: 'uppercase',
   },
 });

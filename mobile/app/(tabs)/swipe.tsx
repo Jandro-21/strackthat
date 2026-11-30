@@ -9,7 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -24,13 +24,13 @@ import { Heart, Pause, Play, RefreshCw, Sparkles, Volume2, X } from 'lucide-reac
 import { strackthatApi } from '../../src/api/client';
 import { audioEngine } from '../../src/audio/AudioEngine';
 import { BrutalButton } from '../../src/components/BrutalButton';
+import { usePlayerStore } from '../../src/store/usePlayerStore';
 import { useSettingsStore } from '../../src/store/useSettingsStore';
 import { brutalCardStyle } from '../../src/theme/themes';
 import { SwipeCandidate, SwipeDirection } from '../../src/types/music';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.28;
-
+const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.27;
 const GENRE_CHIPS = ['Todo', 'Synthwave', 'Indie Rock', 'Urban Trap', 'Lo-Fi'];
 
 function formatMs(ms: number): string {
@@ -41,23 +41,28 @@ function formatMs(ms: number): string {
 }
 
 export default function SwipeScreen() {
+  const insets = useSafeAreaInsets();
   const theme = useSettingsStore((s) => s.getTheme());
+  const hasMiniPlayer = usePlayerStore((s) => Boolean(s.currentTrack));
 
   const [deck, setDeck] = useState<SwipeCandidate[]>([]);
   const [selectedGenre, setSelectedGenre] = useState('Todo');
   const [loading, setLoading] = useState(true);
   const [previewElapsedMs, setPreviewElapsedMs] = useState(0);
   const [previewPlaying, setPreviewPlaying] = useState(true);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [matchBanner, setMatchBanner] = useState<string | null>(null);
 
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
 
   const currentCandidate = deck[0] ?? null;
+  const nextCandidate = deck[1] ?? null;
 
   const loadDeck = useCallback(async (genre: string) => {
     try {
       setLoading(true);
+      setPreviewError(null);
       audioEngine.stopPreview();
       const filter = genre === 'Todo' ? undefined : genre;
       const items = await strackthatApi.getSwipeDeck(15, filter);
@@ -76,7 +81,6 @@ export default function SwipeScreen() {
     };
   }, [selectedGenre, loadDeck]);
 
-  // Start random 15-second preview whenever the top card changes
   useEffect(() => {
     if (!currentCandidate) {
       audioEngine.stopPreview();
@@ -84,11 +88,13 @@ export default function SwipeScreen() {
     }
     setPreviewElapsedMs(0);
     setPreviewPlaying(true);
+    setPreviewError(null);
     audioEngine.startSwipePreview(
       currentCandidate.track.videoId,
       currentCandidate.previewStartMs,
       currentCandidate.previewDurationMs,
-      (elapsed) => setPreviewElapsedMs(elapsed)
+      (elapsed) => setPreviewElapsedMs(elapsed),
+      (err) => setPreviewError(err)
     );
   }, [currentCandidate?.track.videoId]);
 
@@ -141,16 +147,14 @@ export default function SwipeScreen() {
   const panGesture = Gesture.Pan()
     .onUpdate((event) => {
       translateX.value = event.translationX;
-      translateY.value = event.translationY * 0.25;
+      translateY.value = event.translationY * 0.22;
     })
     .onEnd(() => {
       if (translateX.value < -SWIPE_THRESHOLD) {
-        // LEFT = MATCH!
         translateX.value = withTiming(-SCREEN_WIDTH * 1.4, { duration: 220 }, () => {
           runOnJS(completeSwipe)('LEFT');
         });
       } else if (translateX.value > SWIPE_THRESHOLD) {
-        // RIGHT = SKIP
         translateX.value = withTiming(SCREEN_WIDTH * 1.4, { duration: 220 }, () => {
           runOnJS(completeSwipe)('RIGHT');
         });
@@ -164,7 +168,7 @@ export default function SwipeScreen() {
     const rotateDeg = interpolate(
       translateX.value,
       [-SCREEN_WIDTH / 2, 0, SCREEN_WIDTH / 2],
-      [-12, 0, 12]
+      [-11, 0, 11]
     );
     return {
       transform: [
@@ -187,24 +191,28 @@ export default function SwipeScreen() {
     ? Math.min(100, (previewElapsedMs / currentCandidate.previewDurationMs) * 100)
     : 0;
 
+  const bottomReserve = 72 + Math.max(insets.bottom, 10) + (hasMiniPlayer ? 72 : 8);
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
+    <SafeAreaView
+      style={[styles.safe, { backgroundColor: theme.bg, paddingBottom: bottomReserve }]}
+      edges={['top']}
+    >
       <View style={styles.header}>
         <View>
           <Text style={[styles.title, { color: theme.text }]}>SWIPE RADAR</Text>
           <Text style={[styles.subtitle, { color: theme.textMuted }]}>
-            ← Izquierda = MATCH (Me Gusta) • Derecha = Skip →
+            ← Izquierda = MATCH • Derecha = Skip →
           </Text>
         </View>
         <Pressable
           onPress={() => loadDeck(selectedGenre)}
           style={[brutalCardStyle(theme), styles.iconSquare, { backgroundColor: theme.accentYellow }]}
         >
-          <RefreshCw size={18} color="#0A0A0A" strokeWidth={2.5} />
+          <RefreshCw size={17} color="#09090B" strokeWidth={2.5} />
         </Pressable>
       </View>
 
-      {/* Filtros por género */}
       <View>
         <ScrollView
           horizontal
@@ -221,11 +229,11 @@ export default function SwipeScreen() {
                   styles.chip,
                   {
                     backgroundColor: active ? theme.accentLime : theme.surface,
-                    borderColor: theme.border,
+                    borderColor: active ? '#09090B' : theme.borderSoft,
                   },
                 ]}
               >
-                <Text style={[styles.chipText, { color: active ? '#0A0A0A' : theme.text }]}>
+                <Text style={[styles.chipText, { color: active ? '#09090B' : theme.text }]}>
                   {genre}
                 </Text>
               </Pressable>
@@ -235,9 +243,11 @@ export default function SwipeScreen() {
       </View>
 
       {matchBanner ? (
-        <View style={[styles.matchToast, { backgroundColor: theme.accentLime, borderColor: '#0A0A0A' }]}>
-          <Sparkles size={16} color="#0A0A0A" strokeWidth={2.5} />
-          <Text style={styles.matchToastText}>{matchBanner}</Text>
+        <View style={[styles.matchToast, { backgroundColor: theme.accentLime }]}>
+          <Sparkles size={15} color="#09090B" strokeWidth={2.5} />
+          <Text numberOfLines={1} style={styles.matchToastText}>
+            {matchBanner}
+          </Text>
         </View>
       ) : null}
 
@@ -257,91 +267,110 @@ export default function SwipeScreen() {
             <BrutalButton label="Recargar Deck" onPress={() => loadDeck(selectedGenre)} />
           </View>
         ) : (
-          <GestureDetector gesture={panGesture}>
-            <Animated.View
-              style={[
-                brutalCardStyle(theme, theme.accentCyan),
-                styles.card,
-                { backgroundColor: theme.surface },
-                cardAnimatedStyle,
-              ]}
-            >
-              {/* Stamps MATCH (Left) / SKIP (Right) */}
-              <Animated.View
+          <View style={styles.stackWrap}>
+            {nextCandidate ? (
+              <View
                 pointerEvents="none"
                 style={[
-                  styles.stamp,
-                  styles.stampLeft,
-                  { backgroundColor: theme.accentLime, borderColor: '#0A0A0A' },
-                  matchOverlayStyle,
+                  brutalCardStyle(theme, theme.borderSoft),
+                  styles.peekCard,
+                  { backgroundColor: theme.surfaceAlt },
                 ]}
               >
-                <Text style={styles.stampText}>MATCH! ♥</Text>
-              </Animated.View>
+                <Image source={{ uri: nextCandidate.track.thumbnailUrl }} style={styles.peekArt} />
+              </View>
+            ) : null}
 
+            <GestureDetector gesture={panGesture}>
               <Animated.View
-                pointerEvents="none"
                 style={[
-                  styles.stamp,
-                  styles.stampRight,
-                  { backgroundColor: theme.accentPink, borderColor: '#0A0A0A' },
-                  skipOverlayStyle,
+                  brutalCardStyle(theme, theme.accentCyan),
+                  styles.card,
+                  { backgroundColor: theme.surface },
+                  cardAnimatedStyle,
                 ]}
               >
-                <Text style={styles.stampText}>SKIP ✕</Text>
-              </Animated.View>
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.stamp,
+                    styles.stampLeft,
+                    { backgroundColor: theme.accentLime },
+                    matchOverlayStyle,
+                  ]}
+                >
+                  <Text style={styles.stampText}>MATCH!</Text>
+                </Animated.View>
 
-              <Image
-                source={{ uri: currentCandidate.track.thumbnailUrl }}
-                style={[styles.coverArt, { borderColor: theme.border }]}
-              />
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.stamp,
+                    styles.stampRight,
+                    { backgroundColor: theme.accentPink },
+                    skipOverlayStyle,
+                  ]}
+                >
+                  <Text style={styles.stampText}>SKIP</Text>
+                </Animated.View>
 
-              <View style={styles.cardBody}>
-                <View style={styles.badgeRow}>
-                  <View style={[styles.tagPill, { backgroundColor: theme.accentYellow }]}>
+                <View style={styles.artFrame}>
+                  <Image
+                    source={{ uri: currentCandidate.track.thumbnailUrl }}
+                    style={[styles.coverArt, { borderColor: theme.borderSoft }]}
+                  />
+                  <View style={[styles.previewBadge, { backgroundColor: theme.accentCyan }]}>
+                    <Volume2 size={12} color="#09090B" strokeWidth={2.5} />
                     <Text style={styles.tagText}>
-                      {currentCandidate.track.genre || 'Descubrimiento'}
-                    </Text>
-                  </View>
-                  <View style={[styles.tagPill, { backgroundColor: theme.accentCyan }]}>
-                    <Volume2 size={12} color="#0A0A0A" strokeWidth={2.5} />
-                    <Text style={styles.tagText}>
-                      Desde {formatMs(currentCandidate.previewStartMs)} • 15s
+                      {formatMs(currentCandidate.previewStartMs)} • 15S
                     </Text>
                   </View>
                 </View>
 
-                <Text numberOfLines={2} style={[styles.trackTitle, { color: theme.text }]}>
-                  {currentCandidate.track.title}
-                </Text>
-                <Text numberOfLines={1} style={[styles.trackArtist, { color: theme.textMuted }]}>
-                  {currentCandidate.track.artist}
-                </Text>
-                <Text numberOfLines={1} style={[styles.reasonText, { color: theme.accentLime }]}>
-                  {currentCandidate.reason}
-                </Text>
+                <View style={styles.cardBody}>
+                  <View style={styles.badgeRow}>
+                    <View style={[styles.tagPill, { backgroundColor: theme.accentYellow }]}>
+                      <Text style={styles.tagText}>
+                        {currentCandidate.track.genre || 'Descubrimiento'}
+                      </Text>
+                    </View>
+                    <Text numberOfLines={1} style={[styles.reasonText, { color: theme.accentLime }]}>
+                      {currentCandidate.reason}
+                    </Text>
+                  </View>
 
-                {/* Barra de progreso 15s */}
-                <View style={styles.previewProgressWrap}>
-                  <View style={[styles.previewTrack, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+                  <Text numberOfLines={1} style={[styles.trackTitle, { color: theme.text }]}>
+                    {currentCandidate.track.title}
+                  </Text>
+                  <Text numberOfLines={1} style={[styles.trackArtist, { color: theme.textMuted }]}>
+                    {currentCandidate.track.artist}
+                  </Text>
+
+                  <View style={styles.previewProgressWrap}>
                     <View
                       style={[
-                        styles.previewFill,
-                        { width: `${previewProgressPct}%`, backgroundColor: theme.accentLime },
+                        styles.previewTrack,
+                        { backgroundColor: theme.surfaceAlt, borderColor: theme.borderSoft },
                       ]}
-                    />
+                    >
+                      <View
+                        style={[
+                          styles.previewFill,
+                          { width: `${previewProgressPct}%`, backgroundColor: theme.accentLime },
+                        ]}
+                      />
+                    </View>
+                    <Text style={[styles.timerText, { color: previewError ? theme.accentPink : theme.textMuted }]}>
+                      {previewError ? previewError : `${formatMs(previewElapsedMs)} / 0:15`}
+                    </Text>
                   </View>
-                  <Text style={[styles.timerText, { color: theme.textMuted }]}>
-                    {formatMs(previewElapsedMs)} / 0:15
-                  </Text>
                 </View>
-              </View>
-            </Animated.View>
-          </GestureDetector>
+              </Animated.View>
+            </GestureDetector>
+          </View>
         )}
       </View>
 
-      {/* Botones accesibles debajo de la tarjeta */}
       <View style={styles.controlsRow}>
         <Pressable
           onPress={() => triggerButtonSwipe('LEFT')}
@@ -349,10 +378,10 @@ export default function SwipeScreen() {
           style={[
             brutalCardStyle(theme),
             styles.circleAction,
-            { backgroundColor: theme.accentLime, opacity: currentCandidate ? 1 : 0.4 },
+            { backgroundColor: theme.accentLime, borderColor: '#09090B', opacity: currentCandidate ? 1 : 0.4 },
           ]}
         >
-          <Heart size={28} color="#0A0A0A" fill="#0A0A0A" strokeWidth={2.5} />
+          <Heart size={24} color="#09090B" fill="#09090B" strokeWidth={2.5} />
           <Text style={styles.actionHint}>MATCH</Text>
         </Pressable>
 
@@ -365,13 +394,13 @@ export default function SwipeScreen() {
           style={[
             brutalCardStyle(theme),
             styles.pauseAction,
-            { backgroundColor: theme.accentYellow, opacity: currentCandidate ? 1 : 0.4 },
+            { backgroundColor: theme.accentYellow, borderColor: '#09090B', opacity: currentCandidate ? 1 : 0.4 },
           ]}
         >
           {previewPlaying ? (
-            <Pause size={22} color="#0A0A0A" strokeWidth={2.5} />
+            <Pause size={21} color="#09090B" strokeWidth={2.5} />
           ) : (
-            <Play size={22} color="#0A0A0A" fill="#0A0A0A" strokeWidth={2.5} />
+            <Play size={21} color="#09090B" fill="#09090B" strokeWidth={2.5} />
           )}
         </Pressable>
 
@@ -381,10 +410,10 @@ export default function SwipeScreen() {
           style={[
             brutalCardStyle(theme),
             styles.circleAction,
-            { backgroundColor: theme.accentPink, opacity: currentCandidate ? 1 : 0.4 },
+            { backgroundColor: theme.accentPink, borderColor: '#09090B', opacity: currentCandidate ? 1 : 0.4 },
           ]}
         >
-          <X size={28} color="#0A0A0A" strokeWidth={3} />
+          <X size={24} color="#09090B" strokeWidth={3} />
           <Text style={styles.actionHint}>SKIP</Text>
         </Pressable>
       </View>
@@ -393,196 +422,103 @@ export default function SwipeScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-    paddingBottom: 132,
-  },
+  safe: { flex: 1 },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingTop: 6,
   },
-  title: {
-    fontSize: 22,
-    fontWeight: '900',
-    letterSpacing: 1,
-  },
-  subtitle: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  iconSquare: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipsRow: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    gap: 8,
-  },
-  chip: {
-    borderWidth: 2,
-    borderRadius: 2,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  chipText: {
-    fontSize: 12,
-    fontWeight: '900',
-    textTransform: 'uppercase',
-  },
+  title: { fontSize: 20, fontWeight: '900', letterSpacing: 0.8 },
+  subtitle: { fontSize: 11, fontWeight: '700' },
+  iconSquare: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+  chipsRow: { paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
+  chip: { borderWidth: 1.5, borderRadius: 4, paddingHorizontal: 11, paddingVertical: 5 },
+  chipText: { fontSize: 11, fontWeight: '900', textTransform: 'uppercase' },
   matchToast: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     marginHorizontal: 16,
-    marginBottom: 8,
-    paddingVertical: 8,
-    borderWidth: 2.5,
-    borderRadius: 2,
+    marginBottom: 6,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderWidth: 2,
+    borderColor: '#09090B',
+    borderRadius: 4,
   },
-  matchToastText: {
-    color: '#0A0A0A',
-    fontWeight: '900',
-    fontSize: 12,
-    textTransform: 'uppercase',
-  },
-  deckArea: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  emptyBox: {
-    alignItems: 'center',
-    gap: 10,
-  },
-  emptyCard: {
-    padding: 24,
-    alignItems: 'center',
-    gap: 14,
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '900',
-  },
-  card: {
-    width: '100%',
-    maxWidth: 380,
-    padding: 14,
-    gap: 12,
-  },
-  coverArt: {
-    width: '100%',
-    aspectRatio: 1.15,
-    borderWidth: 2.5,
-    borderRadius: 2,
-  },
-  stamp: {
+  matchToastText: { color: '#09090B', fontWeight: '900', fontSize: 11, textTransform: 'uppercase' },
+  deckArea: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
+  stackWrap: { width: '100%', maxWidth: 360, alignItems: 'center', justifyContent: 'center' },
+  peekCard: {
     position: 'absolute',
-    top: 26,
-    zIndex: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderWidth: 3,
-    borderRadius: 2,
+    width: '94%',
+    height: '92%',
+    transform: [{ translateY: 12 }],
+    padding: 12,
+    opacity: 0.55,
   },
-  stampLeft: {
-    left: 22,
-    transform: [{ rotate: '-10deg' }],
-  },
-  stampRight: {
-    right: 22,
-    transform: [{ rotate: '10deg' }],
-  },
-  stampText: {
-    color: '#0A0A0A',
-    fontSize: 18,
-    fontWeight: '900',
-    letterSpacing: 1,
-  },
-  cardBody: {
-    gap: 6,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  tagPill: {
+  peekArt: { width: '100%', height: '65%', borderRadius: 4 },
+  emptyBox: { alignItems: 'center', gap: 10 },
+  emptyCard: { padding: 24, alignItems: 'center', gap: 14 },
+  emptyTitle: { fontSize: 16, fontWeight: '900' },
+  card: { width: '100%', padding: 12, gap: 10 },
+  artFrame: { position: 'relative' },
+  coverArt: { width: '100%', aspectRatio: 1.32, borderWidth: 1.5, borderRadius: 4 },
+  previewBadge: {
+    position: 'absolute',
+    bottom: 8,
+    right: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderWidth: 1.5,
+    borderColor: '#09090B',
+    borderRadius: 3,
+  },
+  stamp: {
+    position: 'absolute',
+    top: 22,
+    zIndex: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderWidth: 2.5,
+    borderColor: '#09090B',
+    borderRadius: 4,
+  },
+  stampLeft: { left: 18, transform: [{ rotate: '-10deg' }] },
+  stampRight: { right: 18, transform: [{ rotate: '10deg' }] },
+  stampText: { color: '#09090B', fontSize: 17, fontWeight: '900', letterSpacing: 1 },
+  cardBody: { gap: 5 },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  tagPill: {
+    paddingHorizontal: 8,
     paddingVertical: 3,
-    borderWidth: 2,
-    borderColor: '#0A0A0A',
-    borderRadius: 2,
+    borderWidth: 1.5,
+    borderColor: '#09090B',
+    borderRadius: 3,
   },
-  tagText: {
-    fontSize: 10,
-    fontWeight: '900',
-    color: '#0A0A0A',
-    textTransform: 'uppercase',
-  },
-  trackTitle: {
-    fontSize: 20,
-    fontWeight: '900',
-  },
-  trackArtist: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  reasonText: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  previewProgressWrap: {
-    marginTop: 6,
-    gap: 4,
-  },
-  previewTrack: {
-    height: 10,
-    borderWidth: 2,
-    borderRadius: 2,
-    overflow: 'hidden',
-  },
-  previewFill: {
-    height: '100%',
-  },
-  timerText: {
-    fontSize: 11,
-    fontWeight: '800',
-    textAlign: 'right',
-  },
+  tagText: { fontSize: 10, fontWeight: '900', color: '#09090B', textTransform: 'uppercase' },
+  reasonText: { flex: 1, fontSize: 11, fontWeight: '800' },
+  trackTitle: { fontSize: 18, fontWeight: '900', letterSpacing: -0.2 },
+  trackArtist: { fontSize: 13, fontWeight: '700' },
+  previewProgressWrap: { marginTop: 4, gap: 4 },
+  previewTrack: { height: 8, borderWidth: 1.5, borderRadius: 3, overflow: 'hidden' },
+  previewFill: { height: '100%' },
+  timerText: { fontSize: 11, fontWeight: '800', textAlign: 'right', fontVariant: ['tabular-nums'] },
   controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 18,
-    paddingTop: 10,
+    gap: 16,
+    paddingTop: 8,
+    paddingBottom: 6,
   },
-  circleAction: {
-    width: 86,
-    height: 62,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  pauseAction: {
-    width: 56,
-    height: 56,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionHint: {
-    fontSize: 10,
-    fontWeight: '900',
-    color: '#0A0A0A',
-  },
+  circleAction: { width: 84, height: 56, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  pauseAction: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center' },
+  actionHint: { fontSize: 9, fontWeight: '900', color: '#09090B', letterSpacing: 0.6 },
 });

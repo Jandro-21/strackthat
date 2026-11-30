@@ -9,9 +9,9 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Flame, RefreshCw, Sparkles, UserCheck } from 'lucide-react-native';
+import { ArrowRight, Flame, Play, RefreshCw, Sparkles, UserCheck } from 'lucide-react-native';
 import { strackthatApi } from '../../src/api/client';
 import { BrutalButton } from '../../src/components/BrutalButton';
 import { MixCard } from '../../src/components/MixCard';
@@ -24,6 +24,7 @@ import { Mix, Track } from '../../src/types/music';
 
 export default function HomeMixesScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const theme = useSettingsStore((s) => s.getTheme());
   const { displayName, activeAccountId, accounts } = useAuthStore();
   const { currentTrack, playTrack } = usePlayerStore();
@@ -43,7 +44,7 @@ export default function HomeMixesScreen() {
         setSelectedMixId((prev) => (prev && data.some((m) => m.id === prev) ? prev : data[0].id));
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'No se pudo conectar al backend Kotlin');
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo conectar al backend');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -72,7 +73,10 @@ export default function HomeMixesScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: 156 + Math.max(insets.bottom, 10) },
+        ]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -84,14 +88,19 @@ export default function HomeMixesScreen() {
           />
         }
       >
-        {/* Header Neobrutalista */}
+        {/* Editorial Neobrutalist Header */}
         <View style={styles.header}>
-          <View>
-            <View style={[styles.brandBadge, { backgroundColor: theme.accentLime, borderColor: theme.border }]}>
-              <Text style={styles.brandText}>STRACKTHAT</Text>
+          <View style={styles.brandCol}>
+            <View style={styles.brandRow}>
+              <View style={[styles.brandBadge, { backgroundColor: theme.accentLime }]}>
+                <Text style={styles.brandText}>STRACKTHAT</Text>
+              </View>
+              <View style={[styles.editionPill, { borderColor: theme.borderSoft, backgroundColor: theme.surface }]}>
+                <Text style={[styles.editionText, { color: theme.accentCyan }]}>YT MUSIC</Text>
+              </View>
             </View>
             <Text style={[styles.subtitle, { color: theme.textMuted }]}>
-              Mixes Diarios • YT Music
+              Tu radar diario personalizado
             </Text>
           </View>
 
@@ -103,41 +112,50 @@ export default function HomeMixesScreen() {
               { backgroundColor: theme.surface },
             ]}
           >
-            <UserCheck size={16} color={theme.accentCyan} strokeWidth={2.5} />
+            <UserCheck size={15} color={theme.accentCyan} strokeWidth={2.5} />
             <Text numberOfLines={1} style={[styles.accountChipText, { color: theme.text }]}>
-              {activeAccount?.channelTitle || displayName || 'Conectar Google'}
+              {activeAccount?.channelTitle || displayName || 'Conectar'}
             </Text>
           </Pressable>
         </View>
 
-        {/* Banner rápido hacia Modo Swipe */}
+        {/* Hero Banner -> Modo Swipe */}
         <Pressable
           onPress={() => router.push('/(tabs)/swipe')}
-          style={[
+          style={({ pressed }) => [
             brutalCardStyle(theme, theme.shadow),
             styles.swipeBanner,
-            { backgroundColor: theme.accentPink },
+            {
+              backgroundColor: theme.accentPink,
+              borderColor: '#09090B',
+              transform: pressed ? [{ translateX: 2 }, { translateY: 2 }] : [],
+            },
           ]}
         >
+          <View style={styles.swipeIconBox}>
+            <Flame size={22} color="#09090B" strokeWidth={2.5} />
+          </View>
           <View style={styles.swipeBannerText}>
             <Text style={styles.swipeBannerTitle}>MODO SWIPE 15S</Text>
             <Text style={styles.swipeBannerSub}>
               Desliza ← para Match y añade directo a Me Gusta
             </Text>
           </View>
-          <View style={styles.swipeIconBox}>
-            <Flame size={24} color="#0A0A0A" strokeWidth={2.5} />
-          </View>
+          <ArrowRight size={20} color="#09090B" strokeWidth={3} />
         </Pressable>
 
-        {/* Sección Mixes Diarios */}
+        {/* Mixes Diarios Carousel */}
         <View style={styles.sectionHeader}>
           <View style={styles.sectionTitleRow}>
-            <Sparkles size={18} color={theme.accentYellow} strokeWidth={2.5} />
+            <Sparkles size={17} color={theme.accentYellow} strokeWidth={2.5} />
             <Text style={[styles.sectionTitle, { color: theme.text }]}>MIXES DIARIOS</Text>
           </View>
-          <Pressable onPress={loadMixes} hitSlop={8}>
-            <RefreshCw size={18} color={theme.textMuted} strokeWidth={2.5} />
+          <Pressable
+            onPress={loadMixes}
+            hitSlop={10}
+            style={[styles.refreshPill, { borderColor: theme.borderSoft, backgroundColor: theme.surface }]}
+          >
+            <RefreshCw size={14} color={theme.textMuted} strokeWidth={2.5} />
           </Pressable>
         </View>
 
@@ -151,7 +169,7 @@ export default function HomeMixesScreen() {
         ) : errorMsg ? (
           <View style={[brutalCardStyle(theme), styles.errorBox, { backgroundColor: theme.surface }]}>
             <Text style={[styles.errorTitle, { color: theme.accentPink }]}>
-              Backend desconectado
+              Error de conexión
             </Text>
             <Text style={[styles.helperText, { color: theme.textMuted }]}>{errorMsg}</Text>
             <BrutalButton
@@ -182,7 +200,7 @@ export default function HomeMixesScreen() {
               <View style={styles.trackSection}>
                 <View style={styles.mixTopBar}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                    <Text style={[styles.mixHeading, { color: theme.text }]}>
                       {activeMix.title}
                     </Text>
                     <Text style={[styles.helperText, { color: theme.textMuted }]}>
@@ -196,7 +214,9 @@ export default function HomeMixesScreen() {
                         playTrack(activeMix.tracks[0], activeMix.tracks);
                       }
                     }}
+                    icon={<Play size={14} color="#09090B" fill="#09090B" strokeWidth={2.5} />}
                     bgColor={activeMix.accentColor}
+                    style={{ paddingVertical: 9, paddingHorizontal: 14 }}
                   />
                 </View>
 
@@ -221,13 +241,8 @@ export default function HomeMixesScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 140,
-  },
+  safe: { flex: 1 },
+  scrollContent: { padding: 16 },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -235,109 +250,84 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     gap: 10,
   },
+  brandCol: { flex: 1, gap: 4 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   brandBadge: {
-    alignSelf: 'flex-start',
-    borderWidth: 2.5,
+    borderWidth: 2,
+    borderColor: '#09090B',
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 2,
+    borderRadius: 4,
   },
   brandText: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '900',
-    color: '#0A0A0A',
-    letterSpacing: 1.2,
+    color: '#09090B',
+    letterSpacing: 1,
   },
-  subtitle: {
-    marginTop: 4,
-    fontSize: 12,
-    fontWeight: '700',
+  editionPill: {
+    borderWidth: 1.5,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 4,
   },
+  editionText: { fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+  subtitle: { fontSize: 12, fontWeight: '600' },
   accountChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    maxWidth: 160,
+    maxWidth: 138,
   },
-  accountChipText: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
+  accountChipText: { fontSize: 12, fontWeight: '800' },
   swipeBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 14,
+    padding: 13,
     marginBottom: 20,
-  },
-  swipeBannerText: {
-    flex: 1,
-    gap: 2,
-  },
-  swipeBannerTitle: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: '#0A0A0A',
-  },
-  swipeBannerSub: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0A0A0A',
+    gap: 12,
   },
   swipeIconBox: {
-    width: 42,
-    height: 42,
+    width: 40,
+    height: 40,
     backgroundColor: '#FFE600',
     borderWidth: 2,
-    borderColor: '#0A0A0A',
+    borderColor: '#09090B',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 2,
+    borderRadius: 4,
   },
+  swipeBannerText: { flex: 1, gap: 2 },
+  swipeBannerTitle: { fontSize: 15, fontWeight: '900', color: '#09090B', letterSpacing: 0.3 },
+  swipeBannerSub: { fontSize: 11, fontWeight: '700', color: '#18181B' },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 8,
   },
-  sectionTitleRow: {
-    flexDirection: 'row',
+  sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  sectionTitle: { fontSize: 14, fontWeight: '900', letterSpacing: 0.8 },
+  refreshPill: {
+    width: 30,
+    height: 30,
+    borderWidth: 1.5,
+    borderRadius: 4,
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-  },
-  centerBox: {
-    paddingVertical: 40,
-    alignItems: 'center',
-    gap: 10,
-  },
-  errorBox: {
-    padding: 16,
-    gap: 8,
-  },
-  errorTitle: {
-    fontSize: 15,
-    fontWeight: '900',
-    textTransform: 'uppercase',
-  },
-  helperText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  trackSection: {
-    marginTop: 22,
-  },
+  centerBox: { paddingVertical: 40, alignItems: 'center', gap: 10 },
+  errorBox: { padding: 16, gap: 8 },
+  errorTitle: { fontSize: 15, fontWeight: '900', textTransform: 'uppercase' },
+  helperText: { fontSize: 12, fontWeight: '600' },
+  trackSection: { marginTop: 22 },
   mixTopBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
   },
+  mixHeading: { fontSize: 17, fontWeight: '900', letterSpacing: -0.2 },
 });

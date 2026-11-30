@@ -9,6 +9,7 @@ export interface StrackTheme {
   text: string;
   textMuted: string;
   border: string;
+  borderSoft: string;
   shadow: string;
   accentLime: string;
   accentPink: string;
@@ -21,12 +22,13 @@ export const STRACK_THEMES: Record<BackgroundThemeId, StrackTheme> = {
   black: {
     id: 'black',
     label: 'Negro',
-    bg: '#0A0A0A',
-    surface: '#161616',
-    surfaceAlt: '#222222',
-    text: '#FFFFFF',
-    textMuted: '#B3B3B3',
-    border: '#FFFFFF',
+    bg: '#09090B',
+    surface: '#141418',
+    surfaceAlt: '#1F1F26',
+    text: '#FAFAFA',
+    textMuted: '#A1A1AA',
+    border: '#FAFAFA',
+    borderSoft: '#2E2E38',
     shadow: '#C8FF00',
     accentLime: '#C8FF00',
     accentPink: '#FF4D8D',
@@ -37,13 +39,14 @@ export const STRACK_THEMES: Record<BackgroundThemeId, StrackTheme> = {
   white: {
     id: 'white',
     label: 'Blanco',
-    bg: '#F7F7F2',
+    bg: '#F4F3EC',
     surface: '#FFFFFF',
-    surfaceAlt: '#EAEAE0',
-    text: '#0A0A0A',
-    textMuted: '#4A4A4A',
-    border: '#000000',
-    shadow: '#000000',
+    surfaceAlt: '#E9E7DC',
+    text: '#09090B',
+    textMuted: '#52525B',
+    border: '#09090B',
+    borderSoft: '#09090B',
+    shadow: '#09090B',
     accentLime: '#C8FF00',
     accentPink: '#FF4D8D',
     accentCyan: '#00E5FF',
@@ -53,13 +56,14 @@ export const STRACK_THEMES: Record<BackgroundThemeId, StrackTheme> = {
   darkBlue: {
     id: 'darkBlue',
     label: 'Azul Oscuro',
-    bg: '#081126',
-    surface: '#102042',
-    surfaceAlt: '#172C59',
+    bg: '#071024',
+    surface: '#0E1C38',
+    surfaceAlt: '#16294F',
     text: '#F0F6FF',
-    textMuted: '#9FB6E0',
-    border: '#00E5FF',
-    shadow: '#000000',
+    textMuted: '#94B0DB',
+    border: '#38BDF8',
+    borderSoft: '#1F3B6D',
+    shadow: '#00E5FF',
     accentLime: '#C8FF00',
     accentPink: '#FF4D8D',
     accentCyan: '#00E5FF',
@@ -71,13 +75,25 @@ export const STRACK_THEMES: Record<BackgroundThemeId, StrackTheme> = {
 export function brutalCardStyle(theme: StrackTheme, shadowColor?: string) {
   return {
     backgroundColor: theme.surface,
-    borderWidth: 2.5,
+    borderWidth: 2,
     borderColor: theme.border,
-    borderRadius: 4,
+    borderRadius: 6,
     shadowColor: shadowColor ?? theme.shadow,
     shadowOffset: { width: 4, height: 4 },
     shadowOpacity: 1,
     shadowRadius: 0,
     elevation: 4,
+  } as const;
+}
+
+export function brutalRowStyle(theme: StrackTheme, isActive = false) {
+  if (isActive) {
+    return brutalCardStyle(theme, theme.accentLime);
+  }
+  return {
+    backgroundColor: theme.surface,
+    borderWidth: 1.5,
+    borderColor: theme.borderSoft,
+    borderRadius: 6,
   } as const;
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Pause, Play, SkipForward } from 'lucide-react-native';
 import { usePlayerStore } from '../store/usePlayerStore';
@@ -9,8 +9,16 @@ import { brutalCardStyle } from '../theme/themes';
 export function MiniPlayer() {
   const router = useRouter();
   const theme = useSettingsStore((s) => s.getTheme());
-  const { currentTrack, isPlaying, positionSec, durationSec, togglePlayPause, playNext } =
-    usePlayerStore();
+  const {
+    currentTrack,
+    isPlaying,
+    isBuffering,
+    positionSec,
+    durationSec,
+    playbackError,
+    togglePlayPause,
+    playNext,
+  } = usePlayerStore();
 
   if (!currentTrack) return null;
 
@@ -20,7 +28,7 @@ export function MiniPlayer() {
     <Pressable
       onPress={() => router.push('/player')}
       style={[
-        brutalCardStyle(theme, theme.accentPink),
+        brutalCardStyle(theme, playbackError ? theme.accentPink : theme.accentLime),
         styles.container,
         { backgroundColor: theme.surface },
       ]}
@@ -28,14 +36,17 @@ export function MiniPlayer() {
       <View style={styles.row}>
         <Image
           source={{ uri: currentTrack.thumbnailUrl }}
-          style={[styles.cover, { borderColor: theme.border }]}
+          style={[styles.cover, { borderColor: theme.borderSoft }]}
         />
         <View style={styles.info}>
           <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>
             {currentTrack.title}
           </Text>
-          <Text numberOfLines={1} style={[styles.artist, { color: theme.textMuted }]}>
-            {currentTrack.artist}
+          <Text
+            numberOfLines={1}
+            style={[styles.artist, { color: playbackError ? theme.accentPink : theme.textMuted }]}
+          >
+            {playbackError ? playbackError : currentTrack.artist}
           </Text>
         </View>
 
@@ -44,12 +55,14 @@ export function MiniPlayer() {
             e.stopPropagation();
             togglePlayPause();
           }}
-          style={[styles.ctrlBtn, { backgroundColor: theme.accentLime, borderColor: '#0A0A0A' }]}
+          style={[styles.ctrlBtn, { backgroundColor: theme.accentLime }]}
         >
-          {isPlaying ? (
-            <Pause size={18} color="#0A0A0A" strokeWidth={2.5} />
+          {isBuffering && !isPlaying ? (
+            <ActivityIndicator size="small" color="#09090B" />
+          ) : isPlaying ? (
+            <Pause size={17} color="#09090B" strokeWidth={2.5} />
           ) : (
-            <Play size={18} color="#0A0A0A" fill="#0A0A0A" strokeWidth={2.5} />
+            <Play size={17} color="#09090B" fill="#09090B" strokeWidth={2.5} />
           )}
         </Pressable>
 
@@ -58,9 +71,9 @@ export function MiniPlayer() {
             e.stopPropagation();
             playNext();
           }}
-          style={[styles.ctrlBtn, { backgroundColor: theme.accentCyan, borderColor: '#0A0A0A' }]}
+          style={[styles.ctrlBtn, { backgroundColor: theme.accentCyan }]}
         >
-          <SkipForward size={18} color="#0A0A0A" strokeWidth={2.5} />
+          <SkipForward size={17} color="#09090B" strokeWidth={2.5} />
         </Pressable>
       </View>
 
@@ -74,7 +87,6 @@ export function MiniPlayer() {
 const styles = StyleSheet.create({
   container: {
     marginHorizontal: 12,
-    marginBottom: 8,
     overflow: 'hidden',
   },
   row: {
@@ -86,11 +98,12 @@ const styles = StyleSheet.create({
   cover: {
     width: 44,
     height: 44,
-    borderWidth: 2,
-    borderRadius: 2,
+    borderWidth: 1.5,
+    borderRadius: 4,
   },
   info: {
     flex: 1,
+    gap: 2,
   },
   title: {
     fontSize: 13,
@@ -103,16 +116,17 @@ const styles = StyleSheet.create({
   ctrlBtn: {
     width: 36,
     height: 36,
-    borderWidth: 2,
-    borderRadius: 2,
+    borderWidth: 1.5,
+    borderColor: '#09090B',
+    borderRadius: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },
   progressTrack: {
-    height: 4,
+    height: 3,
     width: '100%',
   },
   progressFill: {
-    height: 4,
+    height: 3,
   },
 });

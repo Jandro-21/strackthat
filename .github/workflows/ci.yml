@@ -20,7 +20,7 @@ jobs:
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
       - name: Run Kotlin Ktor tests
-        run: ./gradlew test --no-daemon
+        run: chmod +x ./gradlew && ./gradlew test --no-daemon
 
   mobile-expo:
     runs-on: ubuntu-latest

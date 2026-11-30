@@ -26,9 +26,9 @@ fun Route.musicRoutes(
                 return@get
             }
             val userId = call.optionalUserId(authService)
-            val cookie = repo.getActiveCookie(userId)
+            val session = repo.getActiveSession(userId)
             val likedIds = repo.getLikedTracks(userId).map { it.videoId }.toSet()
-            val results = innerTube.searchSongs(query, cookie).map {
+            val results = innerTube.searchSongs(query, session).map {
                 it.copy(isLiked = it.videoId in likedIds)
             }
             call.respond(results)
@@ -42,7 +42,15 @@ fun Route.musicRoutes(
 
         get("/liked") {
             val userId = call.optionalUserId(authService)
-            call.respond(repo.getLikedTracks(userId))
+            val localLiked = repo.getLikedTracks(userId)
+            val session = repo.getActiveSession(userId)
+            val ytLiked = if (!session.cookie.isNullOrBlank()) {
+                innerTube.getLikedVideos(session)
+            } else {
+                emptyList()
+            }
+            val merged = (localLiked + ytLiked).distinctBy { it.videoId }
+            call.respond(merged)
         }
 
         post("/history") {
@@ -56,8 +64,8 @@ fun Route.musicRoutes(
         get("/stream/{videoId}") {
             val videoId = call.parameters["videoId"] ?: return@get
             val userId = call.optionalUserId(authService)
-            val cookie = repo.getActiveCookie(userId)
-            val resolved = innerTube.resolveAudioStream(videoId, cookie)
+            val session = repo.getActiveSession(userId)
+            val resolved = innerTube.resolveAudioStream(videoId, session)
             if (resolved == null) {
                 call.respond(HttpStatusCode.NotFound, ApiErrorDto("Could not resolve playable audio stream for $videoId"))
                 return@get

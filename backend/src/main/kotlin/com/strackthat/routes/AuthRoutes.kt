@@ -28,7 +28,15 @@ fun Route.authRoutes(authService: AuthService, repo: MusicRepository) {
         post("/select-account") {
             val userId = call.requireUserId(authService) ?: return@post
             val req = call.receive<SelectAccountRequest>()
-            val ok = repo.selectAccount(userId, req.accountId, req.ytMusicCookie)
+            val ok = repo.selectAccount(
+                userId = userId,
+                accountId = req.accountId,
+                ytMusicCookie = req.ytMusicCookie,
+                visitorData = req.visitorData,
+                dataSyncId = req.dataSyncId,
+                authUser = req.authUser,
+                delegatedSessionId = req.delegatedSessionId
+            )
             if (!ok) {
                 call.respond(HttpStatusCode.NotFound, ApiErrorDto("Account not found for user"))
                 return@post
@@ -44,7 +52,15 @@ fun Route.authRoutes(authService: AuthService, repo: MusicRepository) {
                 call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Cookie string cannot be empty"))
                 return@post
             }
-            val ok = repo.updateInnerTubeCookie(userId, req.accountId, req.cookie)
+            val ok = repo.updateInnerTubeCookie(
+                userId = userId,
+                accountId = req.accountId,
+                cookie = req.cookie,
+                visitorData = req.visitorData,
+                dataSyncId = req.dataSyncId,
+                authUser = req.authUser,
+                delegatedSessionId = req.delegatedSessionId
+            )
             if (!ok) {
                 call.respond(HttpStatusCode.NotFound, ApiErrorDto("No active account found"))
                 return@post

@@ -17,9 +17,12 @@ kotlin {
 
 repositories {
     mavenCentral()
+    google()
+    maven { url = uri("https://jitpack.io") }
 }
 
 dependencies {
+    implementation(libs.innertubex)
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation)

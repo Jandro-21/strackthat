@@ -52,18 +52,33 @@ export const strackthatApi = {
 
   selectAccount(
     accountId: string,
-    ytMusicCookie?: string
+    ytMusicCookie?: string,
+    sessionMeta?: {
+      visitorData?: string;
+      dataSyncId?: string;
+      authUser?: string;
+      delegatedSessionId?: string;
+    }
   ): Promise<{ activeAccountId: string | null; accounts: MusicAccountOption[] }> {
     return request('/api/auth/select-account', {
       method: 'POST',
-      body: JSON.stringify({ accountId, ytMusicCookie }),
+      body: JSON.stringify({ accountId, ytMusicCookie, ...sessionMeta }),
     });
   },
 
-  linkYtMusicCookie(cookie: string, accountId?: string): Promise<{ linked: boolean }> {
+  linkYtMusicCookie(
+    cookie: string,
+    accountId?: string,
+    sessionMeta?: {
+      visitorData?: string;
+      dataSyncId?: string;
+      authUser?: string;
+      delegatedSessionId?: string;
+    }
+  ): Promise<{ linked: boolean }> {
     return request('/api/auth/ytmusic-cookie', {
       method: 'POST',
-      body: JSON.stringify({ cookie, accountId }),
+      body: JSON.stringify({ cookie, accountId, ...sessionMeta }),
     });
   },
 
@@ -105,5 +120,15 @@ export const strackthatApi = {
 
   getPlaylists(): Promise<Playlist[]> {
     return request<Playlist[]>('/api/playlists');
+  },
+
+  getPlaylistTracks(playlistId: string): Promise<Track[]> {
+    return request<Track[]>(`/api/playlists/${encodeURIComponent(playlistId)}/tracks`);
+  },
+
+  exportPlaylistToYtMusic(playlistId: string): Promise<Playlist> {
+    return request<Playlist>(`/api/playlists/${encodeURIComponent(playlistId)}/export`, {
+      method: 'POST',
+    });
   },
 };

@@ -18,7 +18,69 @@ fun Route.playlistRoutes(
     route("/api/playlists") {
         get {
             val userId = call.optionalUserId(authService)
-            call.respond(repo.getPlaylists(userId))
+            val localPlaylists = repo.getPlaylists(userId)
+            val session = repo.getActiveSession(userId)
+
+            val ytPlaylists = if (!session.cookie.isNullOrBlank()) {
+                val syncedYtIds = localPlaylists.mapNotNull { it.ytPlaylistId }.toSet()
+                innerTube.getUserPlaylists(session).filter { p ->
+                    p.ytPlaylistId == null || p.ytPlaylistId !in syncedYtIds
+                }
+            } else {
+                emptyList()
+            }
+
+            call.respond(localPlaylists + ytPlaylists)
+        }
+
+        get("/{playlistId}/tracks") {
+            val playlistId = call.parameters["playlistId"]
+            if (playlistId.isNullOrBlank()) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Missing playlistId"))
+                return@get
+            }
+            val userId = call.optionalUserId(authService)
+            val local = repo.getPlaylistById(userId, playlistId)
+            if (local != null && local.tracks.isNotEmpty()) {
+                call.respond(local.tracks)
+                return@get
+            }
+
+            val browseId = playlistId.removePrefix("yt-")
+            val session = repo.getActiveSession(userId)
+            val tracks = innerTube.getPlaylistTracks(browseId, session)
+            call.respond(tracks)
+        }
+
+        post("/{playlistId}/export") {
+            val playlistId = call.parameters["playlistId"]
+            if (playlistId.isNullOrBlank()) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Missing playlistId"))
+                return@post
+            }
+            val userId = call.optionalUserId(authService)
+            val local = repo.getPlaylistById(userId, playlistId)
+            if (local == null) {
+                call.respond(HttpStatusCode.NotFound, ApiErrorDto("Playlist not found"))
+                return@post
+            }
+            val session = repo.getActiveSession(userId)
+            if (session.cookie.isNullOrBlank()) {
+                call.respond(HttpStatusCode.Unauthorized, ApiErrorDto("Link your YouTube Music account first"))
+                return@post
+            }
+            val ytPlaylistId = innerTube.createPlaylistAndAddTracks(
+                title = local.title,
+                description = local.description,
+                videoIds = local.tracks.map { it.videoId },
+                session = session
+            )
+            if (ytPlaylistId == null) {
+                call.respond(HttpStatusCode.BadGateway, ApiErrorDto("Could not export playlist to YouTube Music"))
+                return@post
+            }
+            repo.updateYtPlaylistId(userId, playlistId, ytPlaylistId)
+            call.respond(local.copy(ytPlaylistId = ytPlaylistId))
         }
 
         post("/import") {
@@ -35,12 +97,12 @@ fun Route.playlistRoutes(
 
             var ytPlaylistId: String? = null
             if (req.createOnYtMusic) {
-                val cookie = repo.getActiveCookie(effectiveUserId)
+                val session = repo.getActiveSession(effectiveUserId)
                 ytPlaylistId = innerTube.createPlaylistAndAddTracks(
                     title = req.name,
                     description = req.description,
                     videoIds = req.tracks.map { it.videoId },
-                    cookie = cookie
+                    session = session
                 )
             }
 

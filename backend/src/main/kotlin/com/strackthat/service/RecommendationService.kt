@@ -28,14 +28,14 @@ class RecommendationService(
     private val accentPalette = listOf("#C8FF00", "#FF4D8D", "#00E5FF", "#FFE600")
 
     suspend fun getDailyMixes(userId: String): List<MixDto> = coroutineScope {
-        val cookie = repo.getActiveCookie(userId)
+        val session = repo.getActiveSession(userId)
         val seeds = repo.getTopSeeds(userId, limit = 3)
         val likedIds = repo.getLikedTracks(userId).map { it.videoId }.toSet()
 
         val mixes = mutableListOf<MixDto>()
 
         // 1. Fetch YouTube Music Home sections when available
-        val homeSections = innerTube.getHomeSections(cookie).take(2)
+        val homeSections = innerTube.getHomeSections(session).take(2)
         homeSections.forEachIndexed { idx, (title, tracks) ->
             val enriched = tracks.take(12).map { it.copy(isLiked = it.videoId in likedIds) }
             if (enriched.isNotEmpty()) {
@@ -62,7 +62,7 @@ class RecommendationService(
 
         val fetchedMixes = queries.mapIndexed { idx, (title, subtitle, query) ->
             async {
-                val tracks = innerTube.searchSongs(query, cookie)
+                val tracks = innerTube.searchSongs(query, session)
                     .take(10)
                     .map { it.copy(genre = labelFromQuery(query), isLiked = it.videoId in likedIds) }
                 if (tracks.isEmpty()) null
@@ -87,7 +87,7 @@ class RecommendationService(
     }
 
     suspend fun getSwipeDeck(userId: String, limit: Int = 15, genreFilter: String? = null): List<SwipeCandidateDto> {
-        val cookie = repo.getActiveCookie(userId)
+        val session = repo.getActiveSession(userId)
         val swipedIds = repo.getSwipedVideoIds(userId)
         val likedTracks = repo.getLikedTracks(userId)
         val seeds = repo.getTopSeeds(userId, limit = 3)
@@ -97,7 +97,7 @@ class RecommendationService(
         // Seed radio from user's most recent Match if no explicit genre filter
         if (genreFilter.isNullOrBlank() && likedTracks.isNotEmpty()) {
             val anchor = likedTracks.first()
-            val radio = innerTube.getRadioNext(anchor.videoId, cookie)
+            val radio = innerTube.getRadioNext(anchor.videoId, session)
             radio.forEach { t ->
                 candidates.add(t.copy(genre = anchor.genre ?: "Recomendado") to "Similar a ${anchor.title}")
             }
@@ -114,7 +114,7 @@ class RecommendationService(
         }.distinct().take(3)
 
         for (q in searchQueries) {
-            val found = innerTube.searchSongs(q, cookie)
+            val found = innerTube.searchSongs(q, session)
             found.forEach { t ->
                 candidates.add(t.copy(genre = genreFilter ?: labelFromQuery(q)) to "Radar: ${labelFromQuery(q)}")
             }

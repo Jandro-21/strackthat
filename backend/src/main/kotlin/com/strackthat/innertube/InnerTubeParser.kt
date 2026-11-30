@@ -1,12 +1,95 @@
 package com.strackthat.innertube
 
+import com.strackthat.model.PlaylistDto
 import com.strackthat.model.TrackDto
 import kotlinx.serialization.json.*
 
 /**
- * Traverses InnerTube JSON structures (WEB_REMIX / ANDROID_MUSIC) to extract tracks and mixes.
+ * Traverses InnerTube JSON structures (WEB_REMIX / ANDROID_MUSIC) to extract tracks, playlists, and mixes.
  */
 object InnerTubeParser {
+
+    fun parseUserPlaylists(root: JsonObject): List<PlaylistDto> {
+        val playlists = mutableListOf<PlaylistDto>()
+        val seenIds = mutableSetOf<String>()
+
+        val twoRowItems = mutableListOf<JsonObject>()
+        collectObjectsByKey(root, "musicTwoRowItemRenderer", twoRowItems)
+        for (item in twoRowItems) {
+            val browseId = item["navigationEndpoint"]?.jsonObject
+                ?.get("browseEndpoint")?.jsonObject
+                ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                ?: continue
+            if (!browseId.startsWith("VL") && browseId != "LM") continue
+            val cleanId = browseId.removePrefix("VL")
+            if (cleanId == "SE" || !seenIds.add(cleanId)) continue
+
+            val title = item["title"]?.textRuns() ?: continue
+            val subtitle = item["subtitle"]?.textRuns().orEmpty()
+            val cover = extractBestThumbnail(
+                item["thumbnailRenderer"]?.jsonObject?.get("musicThumbnailRenderer")?.jsonObject?.get("thumbnail")
+            )
+            val countMatch = Regex("""(\d+)""").find(subtitle)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+            playlists.add(
+                PlaylistDto(
+                    id = "yt-$cleanId",
+                    title = title,
+                    description = subtitle.ifBlank { "Playlist de YouTube Music" },
+                    source = "YOUTUBE_MUSIC",
+                    ytPlaylistId = cleanId,
+                    trackCount = countMatch,
+                    coverUrl = cover,
+                    tracks = emptyList()
+                )
+            )
+        }
+
+        val listItems = mutableListOf<JsonObject>()
+        collectObjectsByKey(root, "musicResponsiveListItemRenderer", listItems)
+        for (item in listItems) {
+            val browseId = item["navigationEndpoint"]?.jsonObject
+                ?.get("browseEndpoint")?.jsonObject
+                ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                ?: continue
+            if (!browseId.startsWith("VL") && browseId != "LM") continue
+            val cleanId = browseId.removePrefix("VL")
+            if (cleanId == "SE" || !seenIds.add(cleanId)) continue
+
+            val flexColumns = item["flexColumns"]?.jsonArray ?: continue
+            val title = flexColumns.getOrNull(0)?.jsonObject
+                ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
+                ?.get("text")?.textRuns() ?: continue
+            val subtitle = flexColumns.getOrNull(1)?.jsonObject
+                ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
+                ?.get("text")?.textRuns().orEmpty()
+            val cover = extractBestThumbnail(
+                item["thumbnail"]?.jsonObject?.get("musicThumbnailRenderer")?.jsonObject?.get("thumbnail")
+            )
+            val countMatch = Regex("""(\d+)""").find(subtitle)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+            playlists.add(
+                PlaylistDto(
+                    id = "yt-$cleanId",
+                    title = title,
+                    description = subtitle.ifBlank { "Playlist de YouTube Music" },
+                    source = "YOUTUBE_MUSIC",
+                    ytPlaylistId = cleanId,
+                    trackCount = countMatch,
+                    coverUrl = cover,
+                    tracks = emptyList()
+                )
+            )
+        }
+
+        return playlists
+    }
+
+    fun parsePlaylistTracks(root: JsonObject): List<TrackDto> {
+        val results = mutableListOf<TrackDto>()
+        collectResponsiveItems(root, results)
+        return results.distinctBy { it.videoId }
+    }
 
     fun parseSearchSongs(root: JsonObject): List<TrackDto> {
         val results = mutableListOf<TrackDto>()

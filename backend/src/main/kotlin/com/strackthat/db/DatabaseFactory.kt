@@ -30,8 +30,20 @@ object MusicAccountsTable : Table("music_accounts") {
     val isDefault = bool("is_default").default(false)
     val ytMusicCookie = text("yt_music_cookie").nullable()
     val oauthAccessToken = text("oauth_access_token").nullable()
+    val visitorData = text("visitor_data").nullable()
+    val dataSyncId = text("data_sync_id").nullable()
+    val authUser = varchar("auth_user", 16).nullable()
+    val delegatedSessionId = text("delegated_session_id").nullable()
     override val primaryKey = PrimaryKey(id)
 }
+
+data class AccountSession(
+    val cookie: String? = null,
+    val visitorData: String? = null,
+    val dataSyncId: String? = null,
+    val authUser: String = "0",
+    val delegatedSessionId: String? = null
+)
 
 object LikedTracksTable : Table("liked_tracks") {
     val userId = varchar("user_id", 64).references(UsersTable.id)
@@ -116,6 +128,15 @@ object DatabaseFactory {
                 PlaylistsTable,
                 PlaylistTracksTable
             )
+            // Safe column additions for existing local SQLite databases
+            listOf(
+                "ALTER TABLE music_accounts ADD COLUMN visitor_data TEXT",
+                "ALTER TABLE music_accounts ADD COLUMN data_sync_id TEXT",
+                "ALTER TABLE music_accounts ADD COLUMN auth_user VARCHAR(16)",
+                "ALTER TABLE music_accounts ADD COLUMN delegated_session_id TEXT"
+            ).forEach { ddl ->
+                runCatching { exec(ddl) }
+            }
         }
     }
 
@@ -196,7 +217,15 @@ class MusicRepository {
         active to list
     }
 
-    fun selectAccount(userId: String, accountId: String, ytMusicCookie: String?): Boolean = transaction {
+    fun selectAccount(
+        userId: String,
+        accountId: String,
+        ytMusicCookie: String?,
+        visitorData: String? = null,
+        dataSyncId: String? = null,
+        authUser: String? = null,
+        delegatedSessionId: String? = null
+    ): Boolean = transaction {
         val exists = MusicAccountsTable.selectAll()
             .where { (MusicAccountsTable.id eq accountId) and (MusicAccountsTable.userId eq userId) }
             .any()
@@ -208,12 +237,24 @@ class MusicRepository {
         if (!ytMusicCookie.isNullOrBlank()) {
             MusicAccountsTable.update({ MusicAccountsTable.id eq accountId }) {
                 it[MusicAccountsTable.ytMusicCookie] = ytMusicCookie
+                if (!visitorData.isNullOrBlank()) it[MusicAccountsTable.visitorData] = visitorData
+                if (!dataSyncId.isNullOrBlank()) it[MusicAccountsTable.dataSyncId] = dataSyncId
+                if (!authUser.isNullOrBlank()) it[MusicAccountsTable.authUser] = authUser
+                if (!delegatedSessionId.isNullOrBlank()) it[MusicAccountsTable.delegatedSessionId] = delegatedSessionId
             }
         }
         true
     }
 
-    fun updateInnerTubeCookie(userId: String, accountId: String?, cookie: String): Boolean = transaction {
+    fun updateInnerTubeCookie(
+        userId: String,
+        accountId: String?,
+        cookie: String,
+        visitorData: String? = null,
+        dataSyncId: String? = null,
+        authUser: String? = null,
+        delegatedSessionId: String? = null
+    ): Boolean = transaction {
         val targetId = accountId ?: UsersTable.selectAll()
             .where { UsersTable.id eq userId }
             .singleOrNull()
@@ -224,15 +265,28 @@ class MusicRepository {
             (MusicAccountsTable.id eq targetId) and (MusicAccountsTable.userId eq userId)
         }) {
             it[ytMusicCookie] = cookie
+            if (!visitorData.isNullOrBlank()) it[MusicAccountsTable.visitorData] = visitorData
+            if (!dataSyncId.isNullOrBlank()) it[MusicAccountsTable.dataSyncId] = dataSyncId
+            if (!authUser.isNullOrBlank()) it[MusicAccountsTable.authUser] = authUser
+            if (!delegatedSessionId.isNullOrBlank()) it[MusicAccountsTable.delegatedSessionId] = delegatedSessionId
         }
         updated > 0
     }
 
-    fun getActiveCookie(userId: String): String? = transaction {
+    fun getActiveCookie(userId: String): String? = getActiveSession(userId).cookie
+
+    fun getActiveSession(userId: String): AccountSession = transaction {
         val activeId = UsersTable.selectAll().where { UsersTable.id eq userId }
-            .singleOrNull()?.get(UsersTable.activeAccountId) ?: return@transaction null
-        MusicAccountsTable.selectAll().where { MusicAccountsTable.id eq activeId }
-            .singleOrNull()?.get(MusicAccountsTable.ytMusicCookie)
+            .singleOrNull()?.get(UsersTable.activeAccountId) ?: return@transaction AccountSession()
+        val row = MusicAccountsTable.selectAll().where { MusicAccountsTable.id eq activeId }
+            .singleOrNull() ?: return@transaction AccountSession()
+        AccountSession(
+            cookie = row[MusicAccountsTable.ytMusicCookie],
+            visitorData = row[MusicAccountsTable.visitorData],
+            dataSyncId = row[MusicAccountsTable.dataSyncId],
+            authUser = row[MusicAccountsTable.authUser] ?: "0",
+            delegatedSessionId = row[MusicAccountsTable.delegatedSessionId]
+        )
     }
 
     fun recordSwipe(userId: String, direction: SwipeDirection, track: TrackDto) = transaction {
@@ -352,6 +406,44 @@ class MusicRepository {
             ytPlaylistId = ytPlaylistId,
             trackCount = tracks.size,
             coverUrl = cover,
+            tracks = tracks
+        )
+    }
+
+    fun updateYtPlaylistId(userId: String, playlistId: String, ytPlaylistId: String): Boolean = transaction {
+        val updated = PlaylistsTable.update({
+            (PlaylistsTable.id eq playlistId) and (PlaylistsTable.userId eq userId)
+        }) {
+            it[PlaylistsTable.ytPlaylistId] = ytPlaylistId
+        }
+        updated > 0
+    }
+
+    fun getPlaylistById(userId: String, playlistId: String): PlaylistDto? = transaction {
+        val pRow = PlaylistsTable.selectAll()
+            .where { (PlaylistsTable.id eq playlistId) and (PlaylistsTable.userId eq userId) }
+            .singleOrNull() ?: return@transaction null
+        val tracks = PlaylistTracksTable.selectAll()
+            .where { PlaylistTracksTable.playlistId eq playlistId }
+            .orderBy(PlaylistTracksTable.position, SortOrder.ASC)
+            .map { tRow ->
+                TrackDto(
+                    videoId = tRow[PlaylistTracksTable.videoId],
+                    title = tRow[PlaylistTracksTable.title],
+                    artist = tRow[PlaylistTracksTable.artist],
+                    album = tRow[PlaylistTracksTable.album],
+                    durationMs = tRow[PlaylistTracksTable.durationMs],
+                    thumbnailUrl = tRow[PlaylistTracksTable.thumbnailUrl]
+                )
+            }
+        PlaylistDto(
+            id = playlistId,
+            title = pRow[PlaylistsTable.title],
+            description = pRow[PlaylistsTable.description],
+            source = pRow[PlaylistsTable.originSource],
+            ytPlaylistId = pRow[PlaylistsTable.ytPlaylistId],
+            trackCount = tracks.size,
+            coverUrl = pRow[PlaylistsTable.coverUrl] ?: tracks.firstOrNull()?.thumbnailUrl,
             tracks = tracks
         )
     }

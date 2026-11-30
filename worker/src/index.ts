@@ -4,11 +4,13 @@ import { resolveGoogleProfile, signSessionToken, verifySessionToken } from './au
 import {
   createYtPlaylist,
   getHomeSections,
+  getLikedVideos,
+  getPlaylistTracks,
   getRadioNext,
+  getUserPlaylists,
   likeTrack,
   resolveAudioStream,
   searchSongs,
-  UA_ANDROID_MUSIC,
 } from './innertube';
 import { D1Repository } from './repo';
 import { MixDto, SwipeCandidateDto, SwipeDirection, TrackDto, WorkerBindings } from './types';
@@ -169,8 +171,15 @@ app.post('/api/auth/select-account', async (c) => {
   const userId = await requireUser(c);
   if (!userId) return c.json({ error: 'Unauthorized' }, 401);
   const repo = new D1Repository(c.env.DB);
-  const body = (await c.req.json()) as { accountId: string; ytMusicCookie?: string };
-  const ok = await repo.selectAccount(userId, body.accountId, body.ytMusicCookie);
+  const body = (await c.req.json()) as {
+    accountId: string;
+    ytMusicCookie?: string;
+    visitorData?: string;
+    dataSyncId?: string;
+    authUser?: string;
+    delegatedSessionId?: string;
+  };
+  const ok = await repo.selectAccount(userId, body.accountId, body.ytMusicCookie, body);
   if (!ok) return c.json({ error: 'Account not found for user' }, 404);
   return c.json(await repo.getUserAccounts(userId));
 });
@@ -179,9 +188,16 @@ app.post('/api/auth/ytmusic-cookie', async (c) => {
   const userId = await requireUser(c);
   if (!userId) return c.json({ error: 'Unauthorized' }, 401);
   const repo = new D1Repository(c.env.DB);
-  const body = (await c.req.json()) as { cookie: string; accountId?: string };
+  const body = (await c.req.json()) as {
+    cookie: string;
+    accountId?: string;
+    visitorData?: string;
+    dataSyncId?: string;
+    authUser?: string;
+    delegatedSessionId?: string;
+  };
   if (!body.cookie?.trim()) return c.json({ error: 'Cookie string cannot be empty' }, 400);
-  const ok = await repo.updateInnerTubeCookie(userId, body.accountId, body.cookie.trim());
+  const ok = await repo.updateInnerTubeCookie(userId, body.accountId, body.cookie.trim(), body);
   if (!ok) return c.json({ error: 'No active account found' }, 404);
   return c.json({ linked: true });
 });
@@ -193,27 +209,27 @@ app.get('/api/music/search', async (c) => {
 
   const repo = new D1Repository(c.env.DB);
   const userId = await resolveOptionalUser(c, repo);
-  const [cookie, liked] = await Promise.all([
-    repo.getActiveCookie(userId),
+  const [session, liked] = await Promise.all([
+    repo.getActiveSession(userId),
     repo.getLikedTracks(userId),
   ]);
   const likedIds = new Set(liked.map((t) => t.videoId));
-  const results = await searchSongs(query, cookie);
+  const results = await searchSongs(query, session);
   return c.json(results.map((t) => ({ ...t, isLiked: likedIds.has(t.videoId) })));
 });
 
 app.get('/api/music/mixes', async (c) => {
   const repo = new D1Repository(c.env.DB);
   const userId = await resolveOptionalUser(c, repo);
-  const [cookie, seeds, liked] = await Promise.all([
-    repo.getActiveCookie(userId),
+  const [session, seeds, liked] = await Promise.all([
+    repo.getActiveSession(userId),
     repo.getTopSeeds(userId, 3),
     repo.getLikedTracks(userId),
   ]);
   const likedIds = new Set(liked.map((t) => t.videoId));
   const mixes: MixDto[] = [];
 
-  const homeSections = (await getHomeSections(cookie)).slice(0, 2);
+  const homeSections = (await getHomeSections(session)).slice(0, 2);
   homeSections.forEach((sec, idx) => {
     const enriched = sec.tracks.slice(0, 12).map((t) => ({ ...t, isLiked: likedIds.has(t.videoId) }));
     if (enriched.length > 0) {
@@ -244,7 +260,7 @@ app.get('/api/music/mixes', async (c) => {
 
   const generated = await Promise.all(
     queries.map(async (q, idx) => {
-      const tracks = (await searchSongs(q.query, cookie))
+      const tracks = (await searchSongs(q.query, session))
         .slice(0, 10)
         .map((t) => ({ ...t, genre: labelFromQuery(q.query), isLiked: likedIds.has(t.videoId) }));
       if (tracks.length === 0) return null;
@@ -283,7 +299,16 @@ app.get('/api/music/mixes', async (c) => {
 app.get('/api/music/liked', async (c) => {
   const repo = new D1Repository(c.env.DB);
   const userId = await resolveOptionalUser(c, repo);
-  return c.json(await repo.getLikedTracks(userId));
+  const [localLiked, session] = await Promise.all([
+    repo.getLikedTracks(userId),
+    repo.getActiveSession(userId),
+  ]);
+  const ytLiked = session.cookie ? await getLikedVideos(session) : [];
+  const merged = new Map<string, TrackDto>();
+  for (const t of [...localLiked, ...ytLiked]) {
+    if (!merged.has(t.videoId)) merged.set(t.videoId, { ...t, isLiked: true });
+  }
+  return c.json(Array.from(merged.values()));
 });
 
 app.post('/api/music/history', async (c) => {
@@ -298,8 +323,8 @@ app.get('/api/music/stream/:videoId', async (c) => {
   const videoId = c.req.param('videoId');
   const repo = new D1Repository(c.env.DB);
   const userId = await resolveOptionalUser(c, repo);
-  const cookie = await repo.getActiveCookie(userId);
-  const resolved = await resolveAudioStream(videoId, cookie);
+  const session = await repo.getActiveSession(userId);
+  const resolved = await resolveAudioStream(videoId, session);
   if (!resolved) {
     return c.json({ error: `Could not resolve playable audio stream for ${videoId}` }, 404);
   }
@@ -310,6 +335,7 @@ app.get('/api/music/stream/:videoId', async (c) => {
     mimeType: resolved.mimeType,
     durationMs: resolved.durationMs,
     bitrate: resolved.bitrate,
+    clientName: resolved.clientName,
   });
 });
 
@@ -318,14 +344,14 @@ app.get('/api/stream/audio/:videoId', async (c) => {
   const videoId = c.req.param('videoId');
   const repo = new D1Repository(c.env.DB);
   const userId = await resolveOptionalUser(c, repo);
-  const cookie = await repo.getActiveCookie(userId);
-  const resolved = await resolveAudioStream(videoId, cookie);
+  const session = await repo.getActiveSession(userId);
+  const resolved = await resolveAudioStream(videoId, session);
   if (!resolved) {
     return c.json({ error: `Stream unavailable for ${videoId}` }, 404);
   }
 
   const upstreamHeaders: Record<string, string> = {
-    'User-Agent': resolved.userAgent || UA_ANDROID_MUSIC,
+    'User-Agent': resolved.userAgent,
   };
   const range = c.req.header('Range');
   if (range) upstreamHeaders.Range = range;
@@ -353,8 +379,8 @@ app.get('/api/swipe/deck', async (c) => {
   const limit = Math.min(30, Math.max(1, Number(c.req.query('limit') ?? 15)));
   const genre = c.req.query('genre');
 
-  const [cookie, swipedIds, likedTracks, seeds] = await Promise.all([
-    repo.getActiveCookie(userId),
+  const [session, swipedIds, likedTracks, seeds] = await Promise.all([
+    repo.getActiveSession(userId),
     repo.getSwipedVideoIds(userId),
     repo.getLikedTracks(userId),
     repo.getTopSeeds(userId, 3),
@@ -364,7 +390,7 @@ app.get('/api/swipe/deck', async (c) => {
 
   if (!genre && likedTracks.length > 0) {
     const anchor = likedTracks[0];
-    const radio = await getRadioNext(anchor.videoId, cookie);
+    const radio = await getRadioNext(anchor.videoId, session);
     for (const t of radio) {
       pool.push({
         track: { ...t, genre: anchor.genre ?? 'Recomendado' },
@@ -380,7 +406,7 @@ app.get('/api/swipe/deck', async (c) => {
         3
       );
 
-  const searchBatches = await Promise.all(queries.map((q) => searchSongs(q, cookie)));
+  const searchBatches = await Promise.all(queries.map((q) => searchSongs(q, session)));
   searchBatches.forEach((tracks, idx) => {
     const q = queries[idx];
     for (const t of tracks) {
@@ -441,8 +467,8 @@ app.post('/api/swipe/action', async (c) => {
   const matched = body.direction === 'LEFT';
   let syncedToYtMusic = false;
   if (matched) {
-    const cookie = await repo.getActiveCookie(userId);
-    syncedToYtMusic = await likeTrack(body.videoId, cookie);
+    const session = await repo.getActiveSession(userId);
+    syncedToYtMusic = await likeTrack(body.videoId, session);
   }
 
   return c.json({
@@ -453,11 +479,62 @@ app.post('/api/swipe/action', async (c) => {
   });
 });
 
-// --- Playlists (Spotify Python Exporter + Library) ---
+// --- Playlists (Spotify Python Exporter + Library + YT Music Sync/Export) ---
 app.get('/api/playlists', async (c) => {
   const repo = new D1Repository(c.env.DB);
   const userId = await resolveOptionalUser(c, repo);
-  return c.json(await repo.getPlaylists(userId));
+  const [localPlaylists, session] = await Promise.all([
+    repo.getPlaylists(userId),
+    repo.getActiveSession(userId),
+  ]);
+
+  if (!session.cookie) {
+    return c.json(localPlaylists);
+  }
+
+  const syncedYtIds = new Set(localPlaylists.map((p) => p.ytPlaylistId).filter(Boolean));
+  const ytPlaylists = (await getUserPlaylists(session)).filter(
+    (p) => !p.ytPlaylistId || !syncedYtIds.has(p.ytPlaylistId)
+  );
+  return c.json([...localPlaylists, ...ytPlaylists]);
+});
+
+app.get('/api/playlists/:playlistId/tracks', async (c) => {
+  const playlistId = c.req.param('playlistId');
+  const repo = new D1Repository(c.env.DB);
+  const userId = await resolveOptionalUser(c, repo);
+  const local = await repo.getPlaylistById(userId, playlistId);
+  if (local && local.tracks.length > 0) {
+    return c.json(local.tracks);
+  }
+  const session = await repo.getActiveSession(userId);
+  const browseId = playlistId.replace(/^yt-/, '');
+  return c.json(await getPlaylistTracks(browseId, session));
+});
+
+app.post('/api/playlists/:playlistId/export', async (c) => {
+  const playlistId = c.req.param('playlistId');
+  const repo = new D1Repository(c.env.DB);
+  const userId = await resolveOptionalUser(c, repo);
+  const local = await repo.getPlaylistById(userId, playlistId);
+  if (!local) return c.json({ error: 'Playlist not found' }, 404);
+
+  const session = await repo.getActiveSession(userId);
+  if (!session.cookie) {
+    return c.json({ error: 'Link your YouTube Music account first' }, 401);
+  }
+
+  const ytPlaylistId = await createYtPlaylist(
+    local.title,
+    local.description,
+    local.tracks.map((t) => t.videoId),
+    session
+  );
+  if (!ytPlaylistId) {
+    return c.json({ error: 'Could not export playlist to YouTube Music' }, 502);
+  }
+  await repo.updateYtPlaylistId(userId, playlistId, ytPlaylistId);
+  return c.json({ ...local, ytPlaylistId });
 });
 
 app.post('/api/playlists/import', async (c) => {
@@ -477,12 +554,12 @@ app.post('/api/playlists/import', async (c) => {
 
   let ytPlaylistId: string | null = null;
   if (body.createOnYtMusic !== false) {
-    const cookie = await repo.getActiveCookie(userId);
+    const session = await repo.getActiveSession(userId);
     ytPlaylistId = await createYtPlaylist(
       body.name,
       body.description || 'Exported from Spotify via Strackthat',
       body.tracks.map((t) => t.videoId),
-      cookie
+      session
     );
   }
 

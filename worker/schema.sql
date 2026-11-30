@@ -15,7 +15,11 @@ CREATE TABLE IF NOT EXISTS music_accounts (
   avatar_url TEXT,
   is_default INTEGER NOT NULL DEFAULT 0,
   yt_music_cookie TEXT,
-  oauth_access_token TEXT
+  oauth_access_token TEXT,
+  visitor_data TEXT,
+  data_sync_id TEXT,
+  auth_user TEXT,
+  delegated_session_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS liked_tracks (

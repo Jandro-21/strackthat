@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -9,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Heart, ListMusic } from 'lucide-react-native';
+import { Heart, ListMusic, UploadCloud } from 'lucide-react-native';
 import { strackthatApi } from '../../src/api/client';
 import { TrackRow } from '../../src/components/TrackRow';
 import { usePlayerStore } from '../../src/store/usePlayerStore';
@@ -153,28 +154,79 @@ export default function LibraryScreen() {
               </Text>
             }
             renderItem={({ item }) => (
-              <Pressable
-                onPress={() => {
-                  if (item.tracks.length > 0) {
-                    playTrack(item.tracks[0], item.tracks);
-                  }
-                }}
+              <View
                 style={[
                   brutalCardStyle(theme, theme.accentYellow),
                   styles.playlistCard,
                   { backgroundColor: theme.surface },
                 ]}
               >
-                <View style={styles.playlistHead}>
-                  <Text style={[styles.playlistTitle, { color: theme.text }]}>{item.title}</Text>
-                  <View style={[styles.sourceTag, { backgroundColor: theme.accentLime }]}>
-                    <Text style={styles.sourceText}>{item.source}</Text>
+                <Pressable
+                  onPress={async () => {
+                    try {
+                      const tracks =
+                        item.tracks.length > 0
+                          ? item.tracks
+                          : await strackthatApi.getPlaylistTracks(item.id);
+                      if (tracks.length > 0) {
+                        playTrack(tracks[0], tracks);
+                      } else {
+                        Alert.alert('Playlist vacía', 'No se encontraron pistas en esta playlist.');
+                      }
+                    } catch (err) {
+                      Alert.alert(
+                        'Error al cargar playlist',
+                        err instanceof Error ? err.message : 'Inténtalo de nuevo'
+                      );
+                    }
+                  }}
+                >
+                  <View style={styles.playlistHead}>
+                    <Text style={[styles.playlistTitle, { color: theme.text }]}>{item.title}</Text>
+                    <View
+                      style={[
+                        styles.sourceTag,
+                        { backgroundColor: item.ytPlaylistId ? theme.accentLime : theme.accentCyan },
+                      ]}
+                    >
+                      <Text style={styles.sourceText}>
+                        {item.ytPlaylistId ? 'YT MUSIC ✓' : item.source}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-                <Text style={[styles.playlistSub, { color: theme.textMuted }]}>
-                  {item.trackCount} canciones • {item.description}
-                </Text>
-              </Pressable>
+                  <Text style={[styles.playlistSub, { color: theme.textMuted }]}>
+                    {item.trackCount} canciones • {item.description}
+                  </Text>
+                </Pressable>
+
+                {!item.ytPlaylistId ? (
+                  <Pressable
+                    onPress={async () => {
+                      try {
+                        const exported = await strackthatApi.exportPlaylistToYtMusic(item.id);
+                        setPlaylists((prev) =>
+                          prev.map((p) => (p.id === item.id ? exported : p))
+                        );
+                        Alert.alert(
+                          'Exportada a YouTube Music',
+                          `Playlist "${exported.title}" creada en tu cuenta.`
+                        );
+                      } catch (err) {
+                        Alert.alert(
+                          'Error al exportar',
+                          err instanceof Error
+                            ? err.message
+                            : 'Vincula tu cuenta de YouTube Music primero'
+                        );
+                      }
+                    }}
+                    style={[styles.exportBtn, { backgroundColor: theme.accentYellow }]}
+                  >
+                    <UploadCloud size={14} color="#09090B" strokeWidth={2.5} />
+                    <Text style={styles.exportText}>EXPORTAR A YT MUSIC</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             )}
           />
         )}
@@ -216,4 +268,17 @@ const styles = StyleSheet.create({
   },
   sourceText: { fontSize: 10, fontWeight: '900', color: '#09090B' },
   playlistSub: { fontSize: 12, fontWeight: '600' },
+  exportBtn: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderWidth: 1.5,
+    borderColor: '#09090B',
+    borderRadius: 4,
+  },
+  exportText: { fontSize: 11, fontWeight: '900', color: '#09090B', letterSpacing: 0.4 },
 });

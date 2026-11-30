@@ -1,11 +1,12 @@
 [versions]
-kotlin = "2.1.10"
-ktor = "3.1.1"
+kotlin = "2.4.21"
+ktor = "3.6.0"
 exposed = "0.58.0"
 sqlite = "3.47.2.0"
 hikari = "6.2.1"
 logback = "1.5.16"
-coroutines = "1.10.1"
+coroutines = "1.11.0"
+innertubex = "v0.13.2"
 
 [libraries]
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
@@ -30,6 +31,7 @@ hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlin-test-junit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
+innertubex = { module = "com.github.MetrolistGroup.innertubex:innertubex", version.ref = "innertubex" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

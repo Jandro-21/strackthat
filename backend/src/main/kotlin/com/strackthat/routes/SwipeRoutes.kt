@@ -54,8 +54,8 @@ fun Route.swipeRoutes(
             val isMatch = req.direction == SwipeDirection.LEFT
             var syncedToYt = false
             if (isMatch) {
-                val cookie = repo.getActiveCookie(effectiveUserId)
-                syncedToYt = innerTube.likeTrack(req.videoId, cookie)
+                val session = repo.getActiveSession(effectiveUserId)
+                syncedToYt = innerTube.likeTrack(req.videoId, session)
             }
 
             call.respond(

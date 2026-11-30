@@ -1,5 +1,13 @@
 import { MusicAccountOptionDto, PlaylistDto, SwipeDirection, TrackDto } from './types';
 
+export interface AccountSession {
+  cookie: string | null;
+  visitorData: string | null;
+  dataSyncId: string | null;
+  authUser: string;
+  delegatedSessionId: string | null;
+}
+
 export class D1Repository {
   constructor(private readonly db: D1Database) {}
 
@@ -100,7 +108,13 @@ export class D1Repository {
   async selectAccount(
     userId: string,
     accountId: string,
-    ytMusicCookie?: string
+    ytMusicCookie?: string,
+    sessionMeta?: {
+      visitorData?: string;
+      dataSyncId?: string;
+      authUser?: string;
+      delegatedSessionId?: string;
+    }
   ): Promise<boolean> {
     const exists = await this.db
       .prepare('SELECT id FROM music_accounts WHERE id = ? AND user_id = ?')
@@ -115,8 +129,23 @@ export class D1Repository {
 
     if (ytMusicCookie) {
       await this.db
-        .prepare('UPDATE music_accounts SET yt_music_cookie = ? WHERE id = ?')
-        .bind(ytMusicCookie, accountId)
+        .prepare(
+          `UPDATE music_accounts
+           SET yt_music_cookie = ?,
+               visitor_data = COALESCE(?, visitor_data),
+               data_sync_id = COALESCE(?, data_sync_id),
+               auth_user = COALESCE(?, auth_user),
+               delegated_session_id = COALESCE(?, delegated_session_id)
+           WHERE id = ?`
+        )
+        .bind(
+          ytMusicCookie,
+          sessionMeta?.visitorData ?? null,
+          sessionMeta?.dataSyncId ?? null,
+          sessionMeta?.authUser ?? null,
+          sessionMeta?.delegatedSessionId ?? null,
+          accountId
+        )
         .run();
     }
     return true;
@@ -125,7 +154,13 @@ export class D1Repository {
   async updateInnerTubeCookie(
     userId: string,
     accountId: string | undefined,
-    cookie: string
+    cookie: string,
+    sessionMeta?: {
+      visitorData?: string;
+      dataSyncId?: string;
+      authUser?: string;
+      delegatedSessionId?: string;
+    }
   ): Promise<boolean> {
     let targetId = accountId;
     if (!targetId) {
@@ -138,23 +173,49 @@ export class D1Repository {
     if (!targetId) return false;
 
     const res = await this.db
-      .prepare('UPDATE music_accounts SET yt_music_cookie = ? WHERE id = ? AND user_id = ?')
-      .bind(cookie, targetId, userId)
+      .prepare(
+        `UPDATE music_accounts
+         SET yt_music_cookie = ?,
+             visitor_data = COALESCE(?, visitor_data),
+             data_sync_id = COALESCE(?, data_sync_id),
+             auth_user = COALESCE(?, auth_user),
+             delegated_session_id = COALESCE(?, delegated_session_id)
+         WHERE id = ? AND user_id = ?`
+      )
+      .bind(
+        cookie,
+        sessionMeta?.visitorData ?? null,
+        sessionMeta?.dataSyncId ?? null,
+        sessionMeta?.authUser ?? null,
+        sessionMeta?.delegatedSessionId ?? null,
+        targetId,
+        userId
+      )
       .run();
     return (res.meta.changes ?? 0) > 0;
   }
 
-  async getActiveCookie(userId: string): Promise<string | null> {
+  async getActiveSession(userId: string): Promise<AccountSession> {
     const row = await this.db
       .prepare(
-        `SELECT m.yt_music_cookie
+        `SELECT m.yt_music_cookie, m.visitor_data, m.data_sync_id, m.auth_user, m.delegated_session_id
          FROM users u
          JOIN music_accounts m ON m.id = u.active_account_id
          WHERE u.id = ?`
       )
       .bind(userId)
-      .first<{ yt_music_cookie: string | null }>();
-    return row?.yt_music_cookie ?? null;
+      .first<Record<string, any>>();
+    return {
+      cookie: row?.yt_music_cookie ?? null,
+      visitorData: row?.visitor_data ?? null,
+      dataSyncId: row?.data_sync_id ?? null,
+      authUser: row?.auth_user || '0',
+      delegatedSessionId: row?.delegated_session_id ?? null,
+    };
+  }
+
+  async getActiveCookie(userId: string): Promise<string | null> {
+    return (await this.getActiveSession(userId)).cookie;
   }
 
   async recordSwipe(userId: string, direction: SwipeDirection, track: TrackDto): Promise<void> {
@@ -298,6 +359,47 @@ export class D1Repository {
       ytPlaylistId,
       trackCount: tracks.length,
       coverUrl: cover,
+      tracks,
+    };
+  }
+
+  async updateYtPlaylistId(userId: string, playlistId: string, ytPlaylistId: string): Promise<boolean> {
+    const res = await this.db
+      .prepare('UPDATE playlists SET yt_playlist_id = ? WHERE id = ? AND user_id = ?')
+      .bind(ytPlaylistId, playlistId, userId)
+      .run();
+    return (res.meta.changes ?? 0) > 0;
+  }
+
+  async getPlaylistById(userId: string, playlistId: string): Promise<PlaylistDto | null> {
+    const p = await this.db
+      .prepare('SELECT * FROM playlists WHERE id = ? AND user_id = ?')
+      .bind(playlistId, userId)
+      .first<Record<string, any>>();
+    if (!p) return null;
+
+    const trackRows = await this.db
+      .prepare('SELECT * FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC')
+      .bind(playlistId)
+      .all<Record<string, any>>();
+
+    const tracks: TrackDto[] = (trackRows.results ?? []).map((t) => ({
+      videoId: t.video_id,
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      durationMs: Number(t.duration_ms),
+      thumbnailUrl: t.thumbnail_url,
+    }));
+
+    return {
+      id: p.id,
+      title: p.title,
+      description: p.description,
+      source: p.source,
+      ytPlaylistId: p.yt_playlist_id,
+      trackCount: tracks.length,
+      coverUrl: p.cover_url ?? tracks[0]?.thumbnailUrl ?? null,
       tracks,
     };
   }

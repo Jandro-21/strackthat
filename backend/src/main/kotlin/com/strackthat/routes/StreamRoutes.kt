@@ -15,12 +15,13 @@ import java.util.concurrent.ConcurrentHashMap
 private data class CachedStreamUrl(
     val url: String,
     val mimeType: String,
+    val headers: Map<String, String>,
     val expiresAtMs: Long
 )
 
 /**
- * Proxies audio streams from YouTube Music with HTTP Range passthrough so Expo's audio player
- * can seek directly to random 15-second Swipe preview offsets and stream smoothly in background.
+ * Proxies audio streams extracted by Metrolist's InnerTubeExtractor with HTTP Range passthrough
+ * so Expo's audio player can seek directly to random 15-second Swipe preview offsets.
  */
 fun Route.streamRoutes(
     innerTube: InnerTubeClient,
@@ -41,8 +42,8 @@ fun Route.streamRoutes(
             val now = System.currentTimeMillis()
             val cached = streamCache[videoId]?.takeIf { it.expiresAtMs > now }
                 ?: run {
-                    val cookie = repo.getActiveCookie(userId)
-                    val resolved = innerTube.resolveAudioStream(videoId, cookie)
+                    val session = repo.getActiveSession(userId)
+                    val resolved = innerTube.resolveAudioStream(videoId, session)
                     if (resolved == null) {
                         call.respond(HttpStatusCode.NotFound, ApiErrorDto("Stream unavailable for $videoId"))
                         return@get
@@ -50,6 +51,7 @@ fun Route.streamRoutes(
                     CachedStreamUrl(
                         url = resolved.url,
                         mimeType = resolved.mimeType,
+                        headers = resolved.headers,
                         expiresAtMs = now + 15 * 60 * 1000L
                     ).also { streamCache[videoId] = it }
                 }
@@ -60,7 +62,12 @@ fun Route.streamRoutes(
                 if (!rangeHeader.isNullOrBlank()) {
                     header(HttpHeaders.Range, rangeHeader)
                 }
-                header(HttpHeaders.UserAgent, "com.google.android.apps.youtube.music/7.16.53 (Linux; U; Android 14) gzip")
+                cached.headers.forEach { (k, v) ->
+                    header(k, v)
+                }
+                if (!cached.headers.containsKey(HttpHeaders.UserAgent)) {
+                    header(HttpHeaders.UserAgent, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                }
             }.execute { upstream ->
                 val status = upstream.status
                 upstream.headers[HttpHeaders.ContentRange]?.let {

@@ -98,13 +98,21 @@ data class AuthResponseDto(
 @Serializable
 data class SelectAccountRequest(
     val accountId: String,
-    val ytMusicCookie: String? = null
+    val ytMusicCookie: String? = null,
+    val visitorData: String? = null,
+    val dataSyncId: String? = null,
+    val authUser: String? = null,
+    val delegatedSessionId: String? = null
 )
 
 @Serializable
 data class LinkCookieRequest(
     val cookie: String,
-    val accountId: String? = null
+    val accountId: String? = null,
+    val visitorData: String? = null,
+    val dataSyncId: String? = null,
+    val authUser: String? = null,
+    val delegatedSessionId: String? = null
 )
 
 @Serializable

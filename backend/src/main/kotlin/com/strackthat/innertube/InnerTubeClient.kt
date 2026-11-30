@@ -1,14 +1,23 @@
 package com.strackthat.innertube
 
+import com.metrolist.innertubex.InnerTube
+import com.metrolist.innertubex.cipher.YouTubeCipherService
+import com.metrolist.innertubex.extraction.AudioQuality
+import com.metrolist.innertubex.extraction.ContentHints
+import com.metrolist.innertubex.extraction.InnerTubeExtractor
+import com.metrolist.innertubex.extraction.YtConfigParserImpl
+import com.metrolist.innertubex.models.YouTubeClient
+import com.strackthat.db.AccountSession
+import com.strackthat.model.PlaylistDto
 import com.strackthat.model.TrackDto
 import io.ktor.client.*
 import io.ktor.client.engine.cio.*
 import io.ktor.client.plugins.*
 import io.ktor.client.plugins.contentnegotiation.*
-import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
 import java.security.MessageDigest
@@ -17,12 +26,17 @@ data class ResolvedStream(
     val url: String,
     val mimeType: String,
     val bitrate: Int,
-    val durationMs: Long
+    val durationMs: Long,
+    val headers: Map<String, String> = emptyMap(),
+    val clientName: String = "METROLIST_EXTRACTOR"
 )
 
 /**
- * Lightweight InnerTube API client modeled after Metrolist's YouTube Music integration.
- * Supports unauthenticated browsing/search/playback and SAPISIDHASH-authenticated actions.
+ * Direct integration with Metrolist's InnerTubeX (v0.13.2) engine:
+ * - Multi-client stream extraction + QuackJS signature/n-sig cipher solver
+ * - Authentic Metrolist headers, SAPISIDHASH, visitorData bootstrap, Brand Account (X-Goog-PageId)
+ * - Playlist browsing (FEmusic_liked_playlists / VL...), liked tracks (FEmusic_liked_videos),
+ *   and Metrolist's 2-step playlist export (playlist/create + browse/edit_playlist ACTION_ADD_VIDEO).
  */
 class InnerTubeClient {
     private val logger = LoggerFactory.getLogger(InnerTubeClient::class.java)
@@ -37,166 +51,274 @@ class InnerTubeClient {
             json(json)
         }
         install(HttpTimeout) {
-            requestTimeoutMillis = 20_000
+            requestTimeoutMillis = 25_000
             connectTimeoutMillis = 10_000
         }
     }
 
-    companion object {
-        private const val BASE_URL = "https://music.youtube.com/youtubei/v1"
-        private const val YT_API_BASE = "https://youtubei.googleapis.com/youtubei/v1"
-        private const val ORIGIN = "https://music.youtube.com"
-        private const val USER_AGENT_WEB =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        private const val USER_AGENT_ANDROID_MUSIC =
-            "com.google.android.apps.youtube.music/7.16.53 (Linux; U; Android 14) gzip"
-        private const val USER_AGENT_IOS =
-            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+    private val sharedTube = InnerTube(httpClient)
+    private val sharedCipherService = YouTubeCipherService(httpClient)
+    private val sharedExtractor by lazy {
+        val configParser = YtConfigParserImpl(httpClient, sharedTube, cipherService = sharedCipherService)
+        InnerTubeExtractor(configParser, sharedCipherService, sharedTube)
     }
 
-    private fun webRemixContext(): JsonObject = buildJsonObject {
-        putJsonObject("client") {
-            put("clientName", "WEB_REMIX")
-            put("clientVersion", "1.20241204.01.00")
-            put("hl", "es")
-            put("gl", "ES")
-        }
-    }
-
-    private fun iosContext(): JsonObject = buildJsonObject {
-        putJsonObject("client") {
-            put("clientName", "IOS")
-            put("clientVersion", "20.10.4")
-            put("deviceModel", "iPhone16,2")
-            put("hl", "es")
-            put("gl", "ES")
-        }
-    }
-
-    private fun androidMusicContext(): JsonObject = buildJsonObject {
-        putJsonObject("client") {
-            put("clientName", "ANDROID_MUSIC")
-            put("clientVersion", "7.16.53")
-            put("androidSdkVersion", 34)
-            put("hl", "es")
-            put("gl", "ES")
-        }
-    }
-
-    suspend fun searchSongs(query: String, cookie: String? = null): List<TrackDto> {
-        return runCatching {
-            val payload = buildJsonObject {
-                put("context", webRemixContext())
-                put("query", query)
-                // Song filter proto in YouTube Music InnerTube
-                put("params", "EgWKAQIIAWoMEAMQBBAJEAoQBRAV")
+    private suspend fun <T> withTubeSession(
+        session: AccountSession?,
+        block: suspend (InnerTube) -> T
+    ): T {
+        val hasSessionData = session != null && (
+            !session.cookie.isNullOrBlank() ||
+                !session.visitorData.isNullOrBlank() ||
+                !session.dataSyncId.isNullOrBlank() ||
+                !session.delegatedSessionId.isNullOrBlank()
+            )
+        if (!hasSessionData) {
+            if (sharedTube.sessionSnapshot().visitorData.isNullOrBlank()) {
+                runCatching { sharedTube.fetchFreshVisitorData() }
             }
-            val resp = postInnerTube("search", payload, cookie, USER_AGENT_WEB)
-            InnerTubeParser.parseSearchSongs(resp)
+            return block(sharedTube)
+        }
+
+        val scoped = InnerTube(httpClient)
+        return try {
+            scoped.replaceSession(
+                cookie = session.cookie,
+                visitorData = session.visitorData,
+                dataSyncId = session.dataSyncId,
+                authUser = session.authUser.ifBlank { "0" },
+                useLoginForBrowse = !session.cookie.isNullOrBlank(),
+                delegatedSessionId = session.delegatedSessionId
+            )
+            if (session.visitorData.isNullOrBlank()) {
+                runCatching { scoped.fetchFreshVisitorData() }
+            }
+            block(scoped)
+        } finally {
+            scoped.close()
+        }
+    }
+
+    suspend fun searchSongs(query: String, session: AccountSession? = null): List<TrackDto> {
+        return runCatching {
+            withTubeSession(session) { tube ->
+                val resp = tube.search(
+                    client = YouTubeClient.WEB_REMIX,
+                    query = query,
+                    params = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
+                )
+                val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                InnerTubeParser.parseSearchSongs(obj)
+            }
         }.onFailure {
             logger.warn("InnerTube search failed for '$query': ${it.message}")
         }.getOrDefault(emptyList())
     }
 
-    suspend fun getHomeSections(cookie: String? = null): List<Pair<String, List<TrackDto>>> {
+    suspend fun searchSongs(query: String, cookie: String?): List<TrackDto> =
+        searchSongs(query, AccountSession(cookie = cookie))
+
+    suspend fun getHomeSections(session: AccountSession? = null): List<Pair<String, List<TrackDto>>> {
         return runCatching {
-            val payload = buildJsonObject {
-                put("context", webRemixContext())
-                put("browseId", "FEmusic_home")
+            withTubeSession(session) { tube ->
+                val resp = tube.browse(
+                    client = YouTubeClient.WEB_REMIX,
+                    browseId = "FEmusic_home",
+                    setLogin = !session?.cookie.isNullOrBlank()
+                )
+                val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                InnerTubeParser.parseHomeSections(obj)
             }
-            val resp = postInnerTube("browse", payload, cookie, USER_AGENT_WEB)
-            InnerTubeParser.parseHomeSections(resp)
         }.onFailure {
-            logger.warn("InnerTube browse FEmusic_home failed: ${it.message}")
+            logger.warn("InnerTube home browse failed: ${it.message}")
         }.getOrDefault(emptyList())
     }
 
-    suspend fun getRadioNext(videoId: String, cookie: String? = null): List<TrackDto> {
+    suspend fun getHomeSections(cookie: String?): List<Pair<String, List<TrackDto>>> =
+        getHomeSections(AccountSession(cookie = cookie))
+
+    suspend fun getRadioNext(videoId: String, session: AccountSession? = null): List<TrackDto> {
         return runCatching {
-            val payload = buildJsonObject {
-                put("context", webRemixContext())
-                put("videoId", videoId)
-                put("playlistId", "RDAMVM$videoId")
-                put("isAudioOnly", true)
+            withTubeSession(session) { tube ->
+                val resp = tube.next(
+                    client = YouTubeClient.WEB_REMIX,
+                    videoId = videoId,
+                    playlistId = "RDAMVM$videoId"
+                )
+                val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                InnerTubeParser.parseNextRadio(obj)
             }
-            val resp = postInnerTube("next", payload, cookie, USER_AGENT_WEB)
-            InnerTubeParser.parseNextRadio(resp)
         }.onFailure {
-            logger.warn("InnerTube radio next failed for '$videoId': ${it.message}")
+            logger.warn("InnerTube next radio failed for '$videoId': ${it.message}")
         }.getOrDefault(emptyList())
     }
 
-    suspend fun resolveAudioStream(videoId: String, cookie: String? = null): ResolvedStream? {
-        val attempts = buildList {
-            if (!cookie.isNullOrBlank()) {
-                add(Triple("$BASE_URL/player?prettyPrint=false", androidMusicContext(), USER_AGENT_ANDROID_MUSIC))
+    suspend fun getRadioNext(videoId: String, cookie: String?): List<TrackDto> =
+        getRadioNext(videoId, AccountSession(cookie = cookie))
+
+    suspend fun getUserPlaylists(session: AccountSession): List<PlaylistDto> {
+        if (session.cookie.isNullOrBlank()) return emptyList()
+        return runCatching {
+            withTubeSession(session) { tube ->
+                val resp = tube.browse(
+                    client = YouTubeClient.WEB_REMIX,
+                    browseId = "FEmusic_liked_playlists",
+                    setLogin = true
+                )
+                if (!resp.status.isSuccess()) return@withTubeSession emptyList()
+                val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                InnerTubeParser.parseUserPlaylists(obj)
             }
-            add(Triple("$YT_API_BASE/player?prettyPrint=false", iosContext(), USER_AGENT_IOS))
-        }
-
-        for ((urlEndpoint, ctx, ua) in attempts) {
-            val stream = runCatching {
-                val payload = buildJsonObject {
-                    put("context", ctx)
-                    put("videoId", videoId)
-                    put("contentCheckOk", true)
-                    put("racyCheckOk", true)
-                }
-                val responseText = httpClient.post(urlEndpoint) {
-                    contentType(ContentType.Application.Json)
-                    header(HttpHeaders.UserAgent, ua)
-                    if (ua == USER_AGENT_ANDROID_MUSIC && !cookie.isNullOrBlank()) {
-                        header(HttpHeaders.Origin, ORIGIN)
-                        header(HttpHeaders.Cookie, cookie)
-                        computeSapisidHash(cookie)?.let { hash ->
-                            header(HttpHeaders.Authorization, "SAPISIDHASH $hash")
-                        }
-                    }
-                    setBody(payload.toString())
-                }.bodyAsText()
-
-                val resp = json.parseToJsonElement(responseText).jsonObject
-                val streamingData = resp["streamingData"]?.jsonObject ?: return@runCatching null
-                val adaptive = streamingData["adaptiveFormats"]?.jsonArray ?: JsonArray(emptyList())
-
-                adaptive.mapNotNull { el ->
-                    val obj = el.jsonObject
-                    val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    if (!mime.startsWith("audio/")) return@mapNotNull null
-                    val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 128_000
-                    val approxDuration = obj["approxDurationMs"]?.jsonPrimitive?.longOrNull ?: 180_000L
-                    ResolvedStream(
-                        url = url,
-                        mimeType = mime.substringBefore(";"),
-                        bitrate = bitrate,
-                        durationMs = approxDuration
-                    )
-                }.sortedWith(compareByDescending<ResolvedStream> { it.mimeType == "audio/mp4" }.thenByDescending { it.bitrate })
-                    .firstOrNull()
-            }.onFailure {
-                logger.warn("InnerTube player resolve failed for '$videoId': ${it.message}")
-            }.getOrNull()
-
-            if (stream != null) return stream
-        }
-        return null
+        }.onFailure {
+            logger.warn("InnerTube getUserPlaylists failed: ${it.message}")
+        }.getOrDefault(emptyList())
     }
 
-    suspend fun likeTrack(videoId: String, cookie: String?): Boolean {
-        if (cookie.isNullOrBlank()) return false
+    suspend fun getPlaylistTracks(browseId: String, session: AccountSession?): List<TrackDto> {
         return runCatching {
-            val payload = buildJsonObject {
-                put("context", webRemixContext())
-                putJsonObject("target") {
-                    put("videoId", videoId)
-                }
+            val normalizedId = when {
+                browseId.startsWith("VL") || browseId.startsWith("FE") || browseId == "LM" -> browseId
+                else -> "VL$browseId"
             }
-            postInnerTube("like/like", payload, cookie, USER_AGENT_WEB)
-            true
+            withTubeSession(session) { tube ->
+                val resp = tube.browse(
+                    client = YouTubeClient.WEB_REMIX,
+                    browseId = normalizedId,
+                    setLogin = !session?.cookie.isNullOrBlank()
+                )
+                if (!resp.status.isSuccess()) return@withTubeSession emptyList()
+                val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                InnerTubeParser.parsePlaylistTracks(obj)
+            }
+        }.onFailure {
+            logger.warn("InnerTube getPlaylistTracks failed for '$browseId': ${it.message}")
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun getLikedVideos(session: AccountSession): List<TrackDto> {
+        if (session.cookie.isNullOrBlank()) return emptyList()
+        return runCatching {
+            withTubeSession(session) { tube ->
+                val resp = tube.browse(
+                    client = YouTubeClient.WEB_REMIX,
+                    browseId = "FEmusic_liked_videos",
+                    setLogin = true
+                )
+                if (!resp.status.isSuccess()) return@withTubeSession emptyList()
+                val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                InnerTubeParser.parsePlaylistTracks(obj).map { it.copy(isLiked = true) }
+            }
+        }.onFailure {
+            logger.warn("InnerTube getLikedVideos failed: ${it.message}")
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun resolveAudioStream(videoId: String, session: AccountSession? = null): ResolvedStream? {
+        return runCatching {
+            val hasSession = session != null && (!session.cookie.isNullOrBlank() || !session.visitorData.isNullOrBlank())
+            if (!hasSession) {
+                if (sharedTube.sessionSnapshot().visitorData.isNullOrBlank()) {
+                    runCatching { sharedTube.fetchFreshVisitorData() }
+                }
+                val extracted = sharedExtractor.extract(
+                    videoId = videoId,
+                    hints = ContentHints(),
+                    audioQuality = AudioQuality.HIGH
+                ) ?: return@runCatching null
+
+                return@runCatching ResolvedStream(
+                    url = extracted.audioUrl,
+                    mimeType = extracted.mimeType?.substringBefore(";")?.trim() ?: "audio/mp4",
+                    bitrate = extracted.bitrate ?: 128_000,
+                    durationMs = 180_000L,
+                    headers = extracted.headers,
+                    clientName = extracted.clientName
+                )
+            }
+
+            withTubeSession(session) { tube ->
+                val parser = YtConfigParserImpl(httpClient, tube, cipherService = sharedCipherService)
+                val extractor = InnerTubeExtractor(parser, sharedCipherService, tube)
+                val extracted = extractor.extract(
+                    videoId = videoId,
+                    hints = ContentHints(),
+                    audioQuality = AudioQuality.HIGH
+                ) ?: return@withTubeSession null
+
+                ResolvedStream(
+                    url = extracted.audioUrl,
+                    mimeType = extracted.mimeType?.substringBefore(";")?.trim() ?: "audio/mp4",
+                    bitrate = extracted.bitrate ?: 128_000,
+                    durationMs = 180_000L,
+                    headers = extracted.headers,
+                    clientName = extracted.clientName
+                )
+            }
+        }.onFailure {
+            logger.warn("Metrolist StreamExtractor failed for '$videoId': ${it.message}")
+        }.getOrNull()
+    }
+
+    suspend fun resolveAudioStream(videoId: String, cookie: String?): ResolvedStream? =
+        resolveAudioStream(videoId, AccountSession(cookie = cookie))
+
+    suspend fun likeTrack(videoId: String, session: AccountSession?): Boolean {
+        if (session?.cookie.isNullOrBlank()) return false
+        return runCatching {
+            withTubeSession(session) { tube ->
+                val resp = tube.likeVideo(YouTubeClient.WEB_REMIX, videoId)
+                resp.status.isSuccess()
+            }
         }.onFailure {
             logger.warn("InnerTube likeTrack failed for '$videoId': ${it.message}")
         }.getOrDefault(false)
+    }
+
+    suspend fun likeTrack(videoId: String, cookie: String?): Boolean =
+        likeTrack(videoId, AccountSession(cookie = cookie))
+
+    /**
+     * Exact Metrolist playlist creation + batch-add flow (mirrors YouTubePlaylistEdits.kt):
+     * 1. POST playlist/create with title + privacyStatus="PRIVATE"
+     * 2. Optionally update description via browse/edit_playlist
+     * 3. Add tracks sequentially via browse/edit_playlist (ACTION_ADD_VIDEO), checking STATUS_SUCCEEDED.
+     */
+    suspend fun createPlaylistAndAddTracks(
+        title: String,
+        description: String,
+        videoIds: List<String>,
+        session: AccountSession?
+    ): String? {
+        if (session?.cookie.isNullOrBlank() || videoIds.isEmpty()) return null
+        return runCatching {
+            withTubeSession(session) { tube ->
+                val createResp = tube.createPlaylist(YouTubeClient.WEB_REMIX, title.trim())
+                if (!createResp.status.isSuccess()) {
+                    logger.warn("createPlaylist failed with HTTP ${createResp.status.value}")
+                    return@withTubeSession null
+                }
+                val createObj = json.parseToJsonElement(createResp.bodyAsText()).jsonObject
+                val playlistId = createObj["playlistId"]?.jsonPrimitive?.contentOrNull
+                    ?: return@withTubeSession null
+
+                if (description.isNotBlank()) {
+                    runCatching {
+                        tube.setPlaylistDescription(YouTubeClient.WEB_REMIX, playlistId, description.trim())
+                    }
+                }
+
+                for (vid in videoIds.distinct()) {
+                    val addResp = tube.addToPlaylist(YouTubeClient.WEB_REMIX, playlistId, vid)
+                    if (!addResp.status.isSuccess()) {
+                        logger.warn("addToPlaylist failed for '$vid' into '$playlistId': HTTP ${addResp.status.value}")
+                    }
+                    delay(120)
+                }
+                playlistId
+            }
+        }.onFailure {
+            logger.warn("InnerTube createPlaylistAndAddTracks failed: ${it.message}")
+        }.getOrNull()
     }
 
     suspend fun createPlaylistAndAddTracks(
@@ -204,58 +326,20 @@ class InnerTubeClient {
         description: String,
         videoIds: List<String>,
         cookie: String?
-    ): String? {
-        if (cookie.isNullOrBlank() || videoIds.isEmpty()) return null
-        return runCatching {
-            val createPayload = buildJsonObject {
-                put("context", webRemixContext())
-                put("title", title)
-                put("description", description)
-                put("privacyStatus", "PRIVATE")
-                putJsonArray("videoIds") {
-                    videoIds.distinct().forEach { add(it) }
-                }
-            }
-            val resp = postInnerTube("playlist/create", createPayload, cookie, USER_AGENT_WEB)
-            resp["playlistId"]?.jsonPrimitive?.contentOrNull
-        }.onFailure {
-            logger.warn("InnerTube createPlaylist failed: ${it.message}")
-        }.getOrNull()
-    }
-
-    private suspend fun postInnerTube(
-        endpoint: String,
-        body: JsonObject,
-        cookie: String?,
-        userAgent: String
-    ): JsonObject {
-        val responseText = httpClient.post("$BASE_URL/$endpoint?prettyPrint=false") {
-            contentType(ContentType.Application.Json)
-            header(HttpHeaders.UserAgent, userAgent)
-            header(HttpHeaders.Origin, ORIGIN)
-            header(HttpHeaders.Referrer, "$ORIGIN/")
-            header("X-YouTube-Client-Name", if (userAgent == USER_AGENT_ANDROID_MUSIC) "21" else "67")
-            header("X-YouTube-Client-Version", if (userAgent == USER_AGENT_ANDROID_MUSIC) "7.16.53" else "1.20241204.01.00")
-            if (!cookie.isNullOrBlank()) {
-                header(HttpHeaders.Cookie, cookie)
-                computeSapisidHash(cookie)?.let { hash ->
-                    header(HttpHeaders.Authorization, "SAPISIDHASH $hash")
-                }
-            }
-            setBody(body.toString())
-        }.bodyAsText()
-
-        return json.parseToJsonElement(responseText).jsonObject
-    }
+    ): String? = createPlaylistAndAddTracks(title, description, videoIds, AccountSession(cookie = cookie))
 
     fun computeSapisidHash(cookie: String, timestampSeconds: Long = System.currentTimeMillis() / 1000L): String? {
         val sapisid = cookie.split(";")
             .map { it.trim() }
-            .firstOrNull { it.startsWith("SAPISID=") || it.startsWith("__Secure-3PAPISID=") }
+            .firstOrNull {
+                it.startsWith("SAPISID=") ||
+                    it.startsWith("__Secure-3PAPISID=") ||
+                    it.startsWith("__Secure-1PAPISID=")
+            }
             ?.substringAfter("=")
             ?: return null
 
-        val input = "$timestampSeconds $sapisid $ORIGIN"
+        val input = "$timestampSeconds $sapisid https://music.youtube.com"
         val digest = MessageDigest.getInstance("SHA-1").digest(input.toByteArray(Charsets.UTF_8))
         val hex = digest.joinToString("") { "%02x".format(it) }
         return "${timestampSeconds}_$hex"

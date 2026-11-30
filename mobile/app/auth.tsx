@@ -26,6 +26,7 @@ import {
 } from 'lucide-react-native';
 import { strackthatApi } from '../src/api/client';
 import { BrutalButton } from '../src/components/BrutalButton';
+import { getWebViewCookies } from '../modules/yt-cookie-bridge';
 import { useAuthStore } from '../src/store/useAuthStore';
 import { useSettingsStore } from '../src/store/useSettingsStore';
 import { brutalCardStyle } from '../src/theme/themes';
@@ -36,22 +37,44 @@ const CHROME_MOBILE_UA =
 const YT_MUSIC_LOGIN_URL =
   'https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=es';
 
+function mergeCookieStrings(nativeCookie: string | null, webCookie: string): string {
+  const map = new Map<string, string>();
+  for (const src of [webCookie, nativeCookie ?? '']) {
+    for (const part of src.split(';')) {
+      const trimmed = part.trim();
+      const eq = trimmed.indexOf('=');
+      if (eq > 0) {
+        const key = trimmed.slice(0, eq).trim();
+        map.set(key, trimmed);
+      }
+    }
+  }
+  return Array.from(map.values()).join('; ');
+}
+
 const EXTRACT_SESSION_JS = `
 (function() {
   try {
     var host = window.location.hostname || '';
     var cookie = document.cookie || '';
-    var hasSapisid = cookie.indexOf('SAPISID=') !== -1 || cookie.indexOf('__Secure-3PAPISID=') !== -1;
+    var hasSapisid = cookie.indexOf('SAPISID=') !== -1 || cookie.indexOf('__Secure-3PAPISID=') !== -1 || cookie.indexOf('__Secure-1PAPISID=') !== -1;
     var ytcfgData = (window.ytcfg && window.ytcfg.data_) ? window.ytcfg.data_ : {};
-    var loggedIn = Boolean(ytcfgData.LOGGED_IN) || (host === 'music.youtube.com' && hasSapisid);
+    var ytGet = function(k) {
+      return (window.ytcfg && typeof window.ytcfg.get === 'function' ? window.ytcfg.get(k) : undefined) || ytcfgData[k] || (window.yt && window.yt.config_ ? window.yt.config_[k] : undefined);
+    };
+    var loggedIn = Boolean(ytGet('LOGGED_IN')) || (host === 'music.youtube.com' && hasSapisid);
     if (host === 'music.youtube.com' && hasSapisid && loggedIn) {
       var imgEl = document.querySelector('ytmusic-settings-button img, #avatar-btn img');
       var avatar = imgEl ? imgEl.src : null;
-      var name = ytcfgData.ACCOUNT_NAME || 'YouTube Music User';
-      var email = ytcfgData.ACTIVE_ACCOUNT_EMAIL || ytcfgData.DELEGATED_SESSION_ID || '';
+      var name = ytGet('ACCOUNT_NAME') || 'YouTube Music User';
+      var email = ytGet('ACTIVE_ACCOUNT_EMAIL') || ytGet('DELEGATED_SESSION_ID') || '';
       window.ReactNativeWebView.postMessage(JSON.stringify({
         type: 'YT_SESSION',
         cookie: cookie,
+        visitorData: ytGet('VISITOR_DATA') || '',
+        dataSyncId: ytGet('DATASYNC_ID') || '',
+        authUser: String(ytGet('SESSION_INDEX') != null ? ytGet('SESSION_INDEX') : '0'),
+        delegatedSessionId: ytGet('DELEGATED_SESSION_ID') || '',
         displayName: name,
         email: email,
         avatarUrl: avatar
@@ -71,6 +94,7 @@ export default function GoogleAuthModal() {
   const [showWebLogin, setShowWebLogin] = useState(false);
   const [webUrl, setWebUrl] = useState(YT_MUSIC_LOGIN_URL);
   const [demoEmail, setDemoEmail] = useState('');
+  const [manualCookie, setManualCookie] = useState('');
   const [busy, setBusy] = useState(false);
   const [capturedOnce, setCapturedOnce] = useState(false);
 
@@ -80,6 +104,10 @@ export default function GoogleAuthModal() {
       const payload = JSON.parse(event.nativeEvent.data) as {
         type?: string;
         cookie?: string;
+        visitorData?: string;
+        dataSyncId?: string;
+        authUser?: string;
+        delegatedSessionId?: string;
         displayName?: string;
         email?: string;
         avatarUrl?: string | null;
@@ -89,6 +117,10 @@ export default function GoogleAuthModal() {
       setCapturedOnce(true);
       setBusy(true);
       setShowWebLogin(false);
+
+      // Combine JS cookie with full Android WebView CookieManager (captures HttpOnly SID/HSID/SSID/3PSID)
+      const nativeCookies = getWebViewCookies('https://music.youtube.com');
+      const fullCookie = mergeCookieStrings(nativeCookies, payload.cookie);
 
       const safeEmail =
         payload.email && payload.email.includes('@')
@@ -102,7 +134,12 @@ export default function GoogleAuthModal() {
       });
       await setAuth(auth);
 
-      await strackthatApi.linkYtMusicCookie(payload.cookie, auth.activeAccountId ?? undefined);
+      await strackthatApi.linkYtMusicCookie(fullCookie, auth.activeAccountId ?? undefined, {
+        visitorData: payload.visitorData || undefined,
+        dataSyncId: payload.dataSyncId || undefined,
+        authUser: payload.authUser || '0',
+        delegatedSessionId: payload.delegatedSessionId || undefined,
+      });
       const updated = auth.accounts.map((acc) =>
         acc.accountId === auth.activeAccountId ? { ...acc, hasInnerTubeSession: true } : acc
       );
@@ -110,7 +147,7 @@ export default function GoogleAuthModal() {
 
       Alert.alert(
         'Cuenta conectada',
-        `Sesión de YouTube Music vinculada como ${auth.displayName}.`
+        `Sesión completa de YouTube Music vinculada como ${auth.displayName}.`
       );
     } catch (err) {
       setCapturedOnce(false);
@@ -118,6 +155,36 @@ export default function GoogleAuthModal() {
         'Error al vincular',
         err instanceof Error ? err.message : 'No se pudo completar el inicio de sesión'
       );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleManualCookieLink = async () => {
+    const clean = manualCookie.trim();
+    if (!clean.includes('SAPISID=') && !clean.includes('__Secure-3PAPISID=')) {
+      Alert.alert(
+        'Cookie inválida',
+        'La cookie debe incluir SAPISID o __Secure-3PAPISID de music.youtube.com.'
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      let currentActiveId = activeAccountId;
+      if (!email) {
+        const auth = await strackthatApi.authWithGoogle({
+          email: demoEmail.trim() || 'jandro@strackthat.app',
+          displayName: (demoEmail.trim() || 'jandro').split('@')[0],
+        });
+        await setAuth(auth);
+        currentActiveId = auth.activeAccountId ?? null;
+      }
+      await strackthatApi.linkYtMusicCookie(clean, currentActiveId ?? undefined);
+      Alert.alert('Vinculado', 'Cookie de InnerTube guardada estilo Metrolist.');
+      setManualCookie('');
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'No se pudo guardar la cookie');
     } finally {
       setBusy(false);
     }
@@ -237,6 +304,42 @@ export default function GoogleAuthModal() {
             label="Entrar con este email"
             onPress={handleLocalLogin}
             bgColor={theme.accentCyan}
+            disabled={busy}
+          />
+        </View>
+
+        {/* Opción 3: Cookie manual estilo Metrolist */}
+        <View style={[brutalCardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
+          <View style={styles.cardHead}>
+            <ShieldCheck size={18} color={theme.accentYellow} strokeWidth={2.5} />
+            <Text style={[styles.cardTitle, { color: theme.text }]}>
+              Cookie InnerTube directa (Avanzado)
+            </Text>
+          </View>
+          <Text style={[styles.desc, { color: theme.textMuted }]}>
+            Igual que en Metrolist: pega la cabecera Cookie completa de music.youtube.com (incluyendo SAPISID y SID) para habilitar playlists privadas y exportación garantizada.
+          </Text>
+          <TextInput
+            value={manualCookie}
+            onChangeText={setManualCookie}
+            placeholder="SAPISID=...; SID=...; HSID=..."
+            placeholderTextColor={theme.textMuted}
+            autoCapitalize="none"
+            multiline
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.surfaceAlt,
+                borderColor: theme.borderSoft,
+                color: theme.text,
+                minHeight: 64,
+              },
+            ]}
+          />
+          <BrutalButton
+            label="Guardar Cookie InnerTube"
+            onPress={handleManualCookieLink}
+            bgColor={theme.accentYellow}
             disabled={busy}
           />
         </View>

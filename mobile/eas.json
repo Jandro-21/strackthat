@@ -18,7 +18,13 @@
       }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://strackthat-api.jandro-strackthat.workers.dev"
+      },
+      "android": {
+        "buildType": "apk"
+      }
     }
   },
   "submit": {

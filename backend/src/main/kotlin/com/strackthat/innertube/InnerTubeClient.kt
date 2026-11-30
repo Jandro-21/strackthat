@@ -44,17 +44,30 @@ class InnerTubeClient {
 
     companion object {
         private const val BASE_URL = "https://music.youtube.com/youtubei/v1"
+        private const val YT_API_BASE = "https://youtubei.googleapis.com/youtubei/v1"
         private const val ORIGIN = "https://music.youtube.com"
         private const val USER_AGENT_WEB =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val USER_AGENT_ANDROID_MUSIC =
             "com.google.android.apps.youtube.music/7.16.53 (Linux; U; Android 14) gzip"
+        private const val USER_AGENT_IOS =
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
     }
 
     private fun webRemixContext(): JsonObject = buildJsonObject {
         putJsonObject("client") {
             put("clientName", "WEB_REMIX")
             put("clientVersion", "1.20241204.01.00")
+            put("hl", "es")
+            put("gl", "ES")
+        }
+    }
+
+    private fun iosContext(): JsonObject = buildJsonObject {
+        putJsonObject("client") {
+            put("clientName", "IOS")
+            put("clientVersion", "20.10.4")
+            put("deviceModel", "iPhone16,2")
             put("hl", "es")
             put("gl", "ES")
         }
@@ -114,39 +127,60 @@ class InnerTubeClient {
     }
 
     suspend fun resolveAudioStream(videoId: String, cookie: String? = null): ResolvedStream? {
-        return runCatching {
-            val payload = buildJsonObject {
-                put("context", androidMusicContext())
-                put("videoId", videoId)
-                put("contentCheckOk", true)
-                put("racyCheckOk", true)
+        val attempts = buildList {
+            if (!cookie.isNullOrBlank()) {
+                add(Triple("$BASE_URL/player?prettyPrint=false", androidMusicContext(), USER_AGENT_ANDROID_MUSIC))
             }
-            val resp = postInnerTube("player", payload, cookie, USER_AGENT_ANDROID_MUSIC)
-            val streamingData = resp["streamingData"]?.jsonObject ?: return@runCatching null
-            val adaptive = streamingData["adaptiveFormats"]?.jsonArray ?: JsonArray(emptyList())
+            add(Triple("$YT_API_BASE/player?prettyPrint=false", iosContext(), USER_AGENT_IOS))
+        }
 
-            val audioFormats = adaptive.mapNotNull { el ->
-                val obj = el.jsonObject
-                val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                if (!mime.startsWith("audio/")) return@mapNotNull null
-                val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 128_000
-                val approxDuration = obj["approxDurationMs"]?.jsonPrimitive?.longOrNull ?: 180_000L
-                ResolvedStream(
-                    url = url,
-                    mimeType = mime.substringBefore(";"),
-                    bitrate = bitrate,
-                    durationMs = approxDuration
-                )
-            }
+        for ((urlEndpoint, ctx, ua) in attempts) {
+            val stream = runCatching {
+                val payload = buildJsonObject {
+                    put("context", ctx)
+                    put("videoId", videoId)
+                    put("contentCheckOk", true)
+                    put("racyCheckOk", true)
+                }
+                val responseText = httpClient.post(urlEndpoint) {
+                    contentType(ContentType.Application.Json)
+                    header(HttpHeaders.UserAgent, ua)
+                    if (ua == USER_AGENT_ANDROID_MUSIC && !cookie.isNullOrBlank()) {
+                        header(HttpHeaders.Origin, ORIGIN)
+                        header(HttpHeaders.Cookie, cookie)
+                        computeSapisidHash(cookie)?.let { hash ->
+                            header(HttpHeaders.Authorization, "SAPISIDHASH $hash")
+                        }
+                    }
+                    setBody(payload.toString())
+                }.bodyAsText()
 
-            // Prefer audio/mp4 (AAC) for broadest Expo/iOS/Android compatibility, highest bitrate <= 256kbps
-            audioFormats
-                .sortedWith(compareByDescending<ResolvedStream> { it.mimeType == "audio/mp4" }.thenByDescending { it.bitrate })
-                .firstOrNull()
-        }.onFailure {
-            logger.warn("InnerTube player resolve failed for '$videoId': ${it.message}")
-        }.getOrNull()
+                val resp = json.parseToJsonElement(responseText).jsonObject
+                val streamingData = resp["streamingData"]?.jsonObject ?: return@runCatching null
+                val adaptive = streamingData["adaptiveFormats"]?.jsonArray ?: JsonArray(emptyList())
+
+                adaptive.mapNotNull { el ->
+                    val obj = el.jsonObject
+                    val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    if (!mime.startsWith("audio/")) return@mapNotNull null
+                    val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 128_000
+                    val approxDuration = obj["approxDurationMs"]?.jsonPrimitive?.longOrNull ?: 180_000L
+                    ResolvedStream(
+                        url = url,
+                        mimeType = mime.substringBefore(";"),
+                        bitrate = bitrate,
+                        durationMs = approxDuration
+                    )
+                }.sortedWith(compareByDescending<ResolvedStream> { it.mimeType == "audio/mp4" }.thenByDescending { it.bitrate })
+                    .firstOrNull()
+            }.onFailure {
+                logger.warn("InnerTube player resolve failed for '$videoId': ${it.message}")
+            }.getOrNull()
+
+            if (stream != null) return stream
+        }
+        return null
     }
 
     suspend fun likeTrack(videoId: String, cookie: String?): Boolean {

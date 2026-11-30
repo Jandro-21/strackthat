@@ -38,3 +38,8 @@ scripts/spotify-export/.venv/
 **/*.egg-info/
 scripts/spotify-export/.pytest_cache/
 scripts/spotify-export/export_report.json
+
+# Cloudflare Worker
+worker/node_modules/
+worker/dist/
+worker/.wrangler/

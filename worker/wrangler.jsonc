@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "strackthat-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "strackthat-db",
+      "database_id": "7a6f2d3a-54fa-427e-90d3-43859c5ed71a"
+    }
+  ]
+}

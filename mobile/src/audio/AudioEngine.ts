@@ -1,7 +1,68 @@
 import { AudioPlayer, createAudioPlayer, requestNotificationPermissionsAsync, setAudioModeAsync } from 'expo-audio';
 import { Platform } from 'react-native';
 import { strackthatApi } from '../api/client';
+import { useSettingsStore } from '../store/useSettingsStore';
 import { Track } from '../types/music';
+
+async function resolvePlayableUrl(videoId: string): Promise<{ uri: string; headers?: Record<string, string> }> {
+  const apiUrl = useSettingsStore.getState().apiUrl;
+  try {
+    const check = await fetch(`${apiUrl}/api/music/stream/${videoId}`);
+    if (check.ok) {
+      return { uri: strackthatApi.getStreamUrl(videoId) };
+    }
+  } catch {
+    // Fall through to direct mobile IP InnerTube resolution
+  }
+
+  // Fallback: resolve directly from the phone's residential/4G IP via InnerTube IOS client
+  const ua = 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
+  const res = await fetch('https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': ua,
+    },
+    body: JSON.stringify({
+      context: {
+        client: {
+          clientName: 'IOS',
+          clientVersion: '20.10.4',
+          deviceModel: 'iPhone16,2',
+          hl: 'es',
+          gl: 'ES',
+        },
+      },
+      videoId,
+      contentCheckOk: true,
+      racyCheckOk: true,
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`No audio stream available for ${videoId}`);
+  }
+
+  const data = (await res.json()) as {
+    streamingData?: {
+      adaptiveFormats?: Array<{ mimeType?: string; url?: string; bitrate?: number }>;
+    };
+  };
+  const formats = (data.streamingData?.adaptiveFormats ?? [])
+    .filter((f) => f.mimeType?.startsWith('audio/') && f.url)
+    .sort((a, b) => {
+      const aMp4 = a.mimeType?.startsWith('audio/mp4') ? 1 : 0;
+      const bMp4 = b.mimeType?.startsWith('audio/mp4') ? 1 : 0;
+      if (aMp4 !== bMp4) return bMp4 - aMp4;
+      return (b.bitrate ?? 0) - (a.bitrate ?? 0);
+    });
+
+  const bestUrl = formats[0]?.url;
+  if (!bestUrl) {
+    throw new Error(`No playable audio format found for ${videoId}`);
+  }
+  return { uri: bestUrl, headers: { 'User-Agent': ua } };
+}
 
 /**
  * Unified background audio & Swipe preview engine built on expo-audio (SDK 58).
@@ -54,9 +115,9 @@ class StrackAudioEngine {
     this.stopPreview();
 
     const player = this.ensureMainPlayer();
-    const url = strackthatApi.getStreamUrl(track.videoId);
+    const source = await resolvePlayableUrl(track.videoId);
 
-    player.replace({ uri: url, name: track.title });
+    player.replace({ ...source, name: track.title });
     player.setActiveForLockScreen(
       true,
       {
@@ -115,10 +176,10 @@ class StrackAudioEngine {
     this.stopPreview();
 
     const preview = this.ensurePreviewPlayer();
-    const url = strackthatApi.getStreamUrl(videoId);
+    const source = await resolvePlayableUrl(videoId);
     const startSec = Math.max(0, previewStartMs / 1000);
 
-    preview.replace({ uri: url });
+    preview.replace(source);
     preview.loop = false;
 
     let seekDone = false;

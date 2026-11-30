@@ -2,7 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { BackgroundThemeId, STRACK_THEMES, StrackTheme } from '../theme/themes';
 
-const DEFAULT_API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8080';
+const DEFAULT_API_URL =
+  process.env.EXPO_PUBLIC_API_URL || 'https://strackthat-api.jandro-strackthat.workers.dev';
 
 interface SettingsState {
   themeId: BackgroundThemeId;

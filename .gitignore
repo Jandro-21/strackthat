@@ -1,0 +1,40 @@
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+
+# Secrets & env
+.env
+.env.*
+!.env.example
+
+# Node / Expo (mobile)
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/web-build/
+mobile/*.jks
+mobile/*.p8
+mobile/*.p12
+mobile/*.key
+mobile/*.mobileprovision
+mobile/ios/
+mobile/android/
+
+# Kotlin / Gradle (backend)
+backend/.gradle/
+backend/build/
+backend/out/
+backend/*.db
+backend/*.sqlite
+!backend/gradle/wrapper/gradle-wrapper.jar
+
+# Python (scripts/spotify-export)
+scripts/spotify-export/.venv/
+**/__pycache__/
+**/*.pyc
+**/*.egg-info/
+scripts/spotify-export/.pytest_cache/
+scripts/spotify-export/export_report.json

@@ -1,0 +1,210 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Heart, ListMusic } from 'lucide-react-native';
+import { strackthatApi } from '../../src/api/client';
+import { TrackRow } from '../../src/components/TrackRow';
+import { usePlayerStore } from '../../src/store/usePlayerStore';
+import { useSettingsStore } from '../../src/store/useSettingsStore';
+import { brutalCardStyle } from '../../src/theme/themes';
+import { Playlist, Track } from '../../src/types/music';
+
+export default function LibraryScreen() {
+  const theme = useSettingsStore((s) => s.getTheme());
+  const { currentTrack, playTrack } = usePlayerStore();
+
+  const [tab, setTab] = useState<'liked' | 'playlists'>('liked');
+  const [liked, setLiked] = useState<Track[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadData = useCallback(async () => {
+    try {
+      const [likedData, playlistData] = await Promise.all([
+        strackthatApi.getLikedTracks(),
+        strackthatApi.getPlaylists(),
+      ]);
+      setLiked(likedData);
+      setPlaylists(playlistData);
+    } catch {
+      // Keep previous state on transient network error
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
+      <View style={styles.container}>
+        <Text style={[styles.title, { color: theme.text }]}>TU BIBLIOTECA</Text>
+
+        <View style={styles.switchRow}>
+          <Pressable
+            onPress={() => setTab('liked')}
+            style={[
+              brutalCardStyle(theme),
+              styles.switchBtn,
+              { backgroundColor: tab === 'liked' ? theme.accentPink : theme.surface },
+            ]}
+          >
+            <Heart
+              size={16}
+              color={tab === 'liked' ? '#0A0A0A' : theme.text}
+              fill={tab === 'liked' ? '#0A0A0A' : 'transparent'}
+              strokeWidth={2.5}
+            />
+            <Text style={[styles.switchText, { color: tab === 'liked' ? '#0A0A0A' : theme.text }]}>
+              ME GUSTA ({liked.length})
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setTab('playlists')}
+            style={[
+              brutalCardStyle(theme),
+              styles.switchBtn,
+              { backgroundColor: tab === 'playlists' ? theme.accentCyan : theme.surface },
+            ]}
+          >
+            <ListMusic
+              size={16}
+              color={tab === 'playlists' ? '#0A0A0A' : theme.text}
+              strokeWidth={2.5}
+            />
+            <Text
+              style={[styles.switchText, { color: tab === 'playlists' ? '#0A0A0A' : theme.text }]}
+            >
+              PLAYLISTS ({playlists.length})
+            </Text>
+          </Pressable>
+        </View>
+
+        {loading ? (
+          <View style={styles.center}>
+            <ActivityIndicator size="large" color={theme.accentLime} />
+          </View>
+        ) : tab === 'liked' ? (
+          <FlatList
+            data={liked}
+            keyExtractor={(item) => item.videoId}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  loadData();
+                }}
+              />
+            }
+            contentContainerStyle={{ paddingBottom: 140 }}
+            ListEmptyComponent={
+              <Text style={[styles.empty, { color: theme.textMuted }]}>
+                Todavía no tienes canciones en "Me gusta". Haz swipe a la izquierda en Modo Swipe para añadirlas.
+              </Text>
+            }
+            renderItem={({ item }) => (
+              <TrackRow
+                track={{ ...item, isLiked: true }}
+                isActive={currentTrack?.videoId === item.videoId}
+                onPress={() => playTrack(item, liked)}
+              />
+            )}
+          />
+        ) : (
+          <FlatList
+            data={playlists}
+            keyExtractor={(item) => item.id}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  loadData();
+                }}
+              />
+            }
+            contentContainerStyle={{ paddingBottom: 140 }}
+            ListEmptyComponent={
+              <Text style={[styles.empty, { color: theme.textMuted }]}>
+                Usa el script Python en scripts/spotify-export para importar tus playlists de Spotify aquí.
+              </Text>
+            }
+            renderItem={({ item }) => (
+              <Pressable
+                onPress={() => {
+                  if (item.tracks.length > 0) {
+                    playTrack(item.tracks[0], item.tracks);
+                  }
+                }}
+                style={[
+                  brutalCardStyle(theme, theme.accentYellow),
+                  styles.playlistCard,
+                  { backgroundColor: theme.surface },
+                ]}
+              >
+                <View style={styles.playlistHead}>
+                  <Text style={[styles.playlistTitle, { color: theme.text }]}>{item.title}</Text>
+                  <View style={[styles.sourceTag, { backgroundColor: theme.accentLime }]}>
+                    <Text style={styles.sourceText}>{item.source}</Text>
+                  </View>
+                </View>
+                <Text style={[styles.playlistSub, { color: theme.textMuted }]}>
+                  {item.trackCount} canciones • {item.description}
+                </Text>
+              </Pressable>
+            )}
+          />
+        )}
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  container: { flex: 1, padding: 16 },
+  title: { fontSize: 20, fontWeight: '900', marginBottom: 14 },
+  switchRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
+  switchBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+  },
+  switchText: { fontSize: 12, fontWeight: '900' },
+  center: { paddingTop: 40 },
+  empty: { marginTop: 28, fontSize: 13, fontWeight: '600', textAlign: 'center' },
+  playlistCard: { padding: 14, marginBottom: 12, gap: 6 },
+  playlistHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  playlistTitle: { fontSize: 16, fontWeight: '900', flex: 1 },
+  sourceTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: 2,
+    borderColor: '#0A0A0A',
+    borderRadius: 2,
+  },
+  sourceText: { fontSize: 10, fontWeight: '900', color: '#0A0A0A' },
+  playlistSub: { fontSize: 12, fontWeight: '600' },
+});

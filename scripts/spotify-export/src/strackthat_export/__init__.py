@@ -1,0 +1,1 @@
+"""Strackthat Spotify Exporter package."""

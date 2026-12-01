@@ -2,6 +2,7 @@ import { MusicAccountOptionDto, PlaylistDto, SwipeDirection, TrackDto } from './
 
 export interface AccountSession {
   cookie: string | null;
+  oauthAccessToken: string | null;
   visitorData: string | null;
   dataSyncId: string | null;
   authUser: string;
@@ -99,7 +100,7 @@ export class D1Repository {
       handle: r.handle,
       avatarUrl: r.avatar_url,
       isDefault: Boolean(r.is_default),
-      hasInnerTubeSession: Boolean(r.yt_music_cookie),
+      hasInnerTubeSession: Boolean(r.yt_music_cookie || r.oauth_access_token),
     }));
 
     return { activeAccountId: userRow?.active_account_id ?? null, accounts };
@@ -198,7 +199,7 @@ export class D1Repository {
   async getActiveSession(userId: string): Promise<AccountSession> {
     const row = await this.db
       .prepare(
-        `SELECT m.yt_music_cookie, m.visitor_data, m.data_sync_id, m.auth_user, m.delegated_session_id
+        `SELECT m.yt_music_cookie, m.oauth_access_token, m.visitor_data, m.data_sync_id, m.auth_user, m.delegated_session_id
          FROM users u
          JOIN music_accounts m ON m.id = u.active_account_id
          WHERE u.id = ?`
@@ -207,6 +208,7 @@ export class D1Repository {
       .first<Record<string, any>>();
     return {
       cookie: row?.yt_music_cookie ?? null,
+      oauthAccessToken: row?.oauth_access_token ?? null,
       visitorData: row?.visitor_data ?? null,
       dataSyncId: row?.data_sync_id ?? null,
       authUser: row?.auth_user || '0',

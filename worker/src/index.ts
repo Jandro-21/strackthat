@@ -303,7 +303,7 @@ app.get('/api/music/liked', async (c) => {
     repo.getLikedTracks(userId),
     repo.getActiveSession(userId),
   ]);
-  const ytLiked = session.cookie ? await getLikedVideos(session) : [];
+  const ytLiked = session.cookie || session.oauthAccessToken ? await getLikedVideos(session) : [];
   const merged = new Map<string, TrackDto>();
   for (const t of [...localLiked, ...ytLiked]) {
     if (!merged.has(t.videoId)) merged.set(t.videoId, { ...t, isLiked: true });
@@ -488,7 +488,7 @@ app.get('/api/playlists', async (c) => {
     repo.getActiveSession(userId),
   ]);
 
-  if (!session.cookie) {
+  if (!session.cookie && !session.oauthAccessToken) {
     return c.json(localPlaylists);
   }
 
@@ -520,7 +520,7 @@ app.post('/api/playlists/:playlistId/export', async (c) => {
   if (!local) return c.json({ error: 'Playlist not found' }, 404);
 
   const session = await repo.getActiveSession(userId);
-  if (!session.cookie) {
+  if (!session.cookie && !session.oauthAccessToken) {
     return c.json({ error: 'Link your YouTube Music account first' }, 401);
   }
 

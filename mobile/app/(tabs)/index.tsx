@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -92,6 +93,7 @@ export default function HomeMixesScreen() {
         <View style={styles.header}>
           <View style={styles.brandCol}>
             <View style={styles.brandRow}>
+              <Image source={require('../../assets/icon.png')} style={styles.logoMark} />
               <View style={[styles.brandBadge, { backgroundColor: theme.accentLime }]}>
                 <Text style={styles.brandText}>STRACKTHAT</Text>
               </View>
@@ -252,6 +254,13 @@ const styles = StyleSheet.create({
   },
   brandCol: { flex: 1, gap: 4 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  logoMark: {
+    width: 30,
+    height: 30,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: '#09090B',
+  },
   brandBadge: {
     borderWidth: 2,
     borderColor: '#09090B',

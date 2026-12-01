@@ -21,7 +21,7 @@ fun Route.playlistRoutes(
             val localPlaylists = repo.getPlaylists(userId)
             val session = repo.getActiveSession(userId)
 
-            val ytPlaylists = if (!session.cookie.isNullOrBlank()) {
+            val ytPlaylists = if (!session.cookie.isNullOrBlank() || !session.oauthAccessToken.isNullOrBlank()) {
                 val syncedYtIds = localPlaylists.mapNotNull { it.ytPlaylistId }.toSet()
                 innerTube.getUserPlaylists(session).filter { p ->
                     p.ytPlaylistId == null || p.ytPlaylistId !in syncedYtIds
@@ -65,7 +65,7 @@ fun Route.playlistRoutes(
                 return@post
             }
             val session = repo.getActiveSession(userId)
-            if (session.cookie.isNullOrBlank()) {
+            if (session.cookie.isNullOrBlank() && session.oauthAccessToken.isNullOrBlank()) {
                 call.respond(HttpStatusCode.Unauthorized, ApiErrorDto("Link your YouTube Music account first"))
                 return@post
             }

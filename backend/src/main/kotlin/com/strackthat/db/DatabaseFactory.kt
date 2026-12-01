@@ -39,6 +39,7 @@ object MusicAccountsTable : Table("music_accounts") {
 
 data class AccountSession(
     val cookie: String? = null,
+    val oauthAccessToken: String? = null,
     val visitorData: String? = null,
     val dataSyncId: String? = null,
     val authUser: String = "0",
@@ -211,7 +212,8 @@ class MusicRepository {
                 handle = row[MusicAccountsTable.handle],
                 avatarUrl = row[MusicAccountsTable.avatarUrl],
                 isDefault = row[MusicAccountsTable.isDefault],
-                hasInnerTubeSession = !row[MusicAccountsTable.ytMusicCookie].isNullOrBlank()
+                hasInnerTubeSession = !row[MusicAccountsTable.ytMusicCookie].isNullOrBlank() ||
+                    !row[MusicAccountsTable.oauthAccessToken].isNullOrBlank()
             )
         }
         active to list
@@ -282,6 +284,7 @@ class MusicRepository {
             .singleOrNull() ?: return@transaction AccountSession()
         AccountSession(
             cookie = row[MusicAccountsTable.ytMusicCookie],
+            oauthAccessToken = row[MusicAccountsTable.oauthAccessToken],
             visitorData = row[MusicAccountsTable.visitorData],
             dataSyncId = row[MusicAccountsTable.dataSyncId],
             authUser = row[MusicAccountsTable.authUser] ?: "0",

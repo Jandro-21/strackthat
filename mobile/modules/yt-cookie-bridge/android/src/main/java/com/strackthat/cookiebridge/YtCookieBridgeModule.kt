@@ -13,5 +13,11 @@ class YtCookieBridgeModule : Module() {
       manager.flush()
       manager.getCookie(url) ?: ""
     }
+
+    Function("clearCookies") {
+      val manager = CookieManager.getInstance()
+      manager.removeAllCookies(null)
+      manager.flush()
+    }
   }
 }

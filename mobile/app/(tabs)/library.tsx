@@ -10,17 +10,22 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Heart, ListMusic, UploadCloud } from 'lucide-react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Heart, ListMusic, LogIn, RefreshCw, UploadCloud } from 'lucide-react-native';
 import { strackthatApi } from '../../src/api/client';
+import { BrutalButton } from '../../src/components/BrutalButton';
 import { TrackRow } from '../../src/components/TrackRow';
+import { useAuthStore } from '../../src/store/useAuthStore';
 import { usePlayerStore } from '../../src/store/usePlayerStore';
 import { useSettingsStore } from '../../src/store/useSettingsStore';
 import { brutalCardStyle } from '../../src/theme/themes';
 import { Playlist, Track } from '../../src/types/music';
 
 export default function LibraryScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const theme = useSettingsStore((s) => s.getTheme());
+  const { email, sessionToken, activeAccountId } = useAuthStore();
   const { currentTrack, playTrack } = usePlayerStore();
 
   const [tab, setTab] = useState<'liked' | 'playlists'>('liked');
@@ -47,14 +52,37 @@ export default function LibraryScreen() {
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, sessionToken, activeAccountId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [loadData])
+  );
+
+  const handleManualSync = async () => {
+    setRefreshing(true);
+    await loadData();
+  };
 
   const bottomPad = 156 + Math.max(insets.bottom, 10);
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
       <View style={styles.container}>
-        <Text style={[styles.title, { color: theme.text }]}>TU BIBLIOTECA</Text>
+        <View style={styles.headerRow}>
+          <Text style={[styles.title, { color: theme.text }]}>TU BIBLIOTECA</Text>
+          <Pressable
+            onPress={handleManualSync}
+            style={[
+              styles.syncPill,
+              { borderColor: theme.borderSoft, backgroundColor: theme.surface },
+            ]}
+          >
+            <RefreshCw size={14} color={theme.accentLime} strokeWidth={2.5} />
+            <Text style={[styles.syncPillText, { color: theme.text }]}>SINCRONIZAR</Text>
+          </Pressable>
+        </View>
 
         <View style={styles.switchRow}>
           <Pressable
@@ -149,9 +177,21 @@ export default function LibraryScreen() {
             }
             contentContainerStyle={{ paddingBottom: bottomPad }}
             ListEmptyComponent={
-              <Text style={[styles.empty, { color: theme.textMuted }]}>
-                Usa el script Python en scripts/spotify-export para importar tus playlists de Spotify aquí.
-              </Text>
+              <View style={[brutalCardStyle(theme), styles.emptyCard, { backgroundColor: theme.surface }]}>
+                <Text style={[styles.empty, { color: theme.textMuted }]}>
+                  {email
+                    ? 'Aún no hay playlists sincronizadas. Pulsa SINCRONIZAR arriba para traer tus playlists de Google / YouTube Music.'
+                    : 'Inicia sesión con Google para sincronizar automáticamente todas tus playlists de YouTube Music sin pegar tokens.'}
+                </Text>
+                {!email ? (
+                  <BrutalButton
+                    label="Conectar con Google"
+                    onPress={() => router.push('/auth')}
+                    bgColor={theme.accentLime}
+                    icon={<LogIn size={16} color="#09090B" strokeWidth={2.5} />}
+                  />
+                ) : null}
+              </View>
             }
             renderItem={({ item }) => (
               <View
@@ -238,7 +278,24 @@ export default function LibraryScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   container: { flex: 1, padding: 16 },
-  title: { fontSize: 20, fontWeight: '900', marginBottom: 14, letterSpacing: 0.4 },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+    gap: 10,
+  },
+  title: { fontSize: 20, fontWeight: '900', letterSpacing: 0.4 },
+  syncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1.5,
+    borderRadius: 4,
+  },
+  syncPillText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
   switchRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
   switchBtn: {
     flex: 1,
@@ -250,7 +307,8 @@ const styles = StyleSheet.create({
   },
   switchText: { fontSize: 12, fontWeight: '900' },
   center: { paddingTop: 40 },
-  empty: { marginTop: 28, fontSize: 13, fontWeight: '600', textAlign: 'center' },
+  emptyCard: { marginTop: 20, padding: 16, gap: 12 },
+  empty: { fontSize: 13, fontWeight: '600', textAlign: 'center', lineHeight: 19 },
   playlistCard: { padding: 14, marginBottom: 12, gap: 6 },
   playlistHead: {
     flexDirection: 'row',

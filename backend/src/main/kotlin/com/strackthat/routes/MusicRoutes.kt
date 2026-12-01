@@ -44,7 +44,7 @@ fun Route.musicRoutes(
             val userId = call.optionalUserId(authService)
             val localLiked = repo.getLikedTracks(userId)
             val session = repo.getActiveSession(userId)
-            val ytLiked = if (!session.cookie.isNullOrBlank()) {
+            val ytLiked = if (!session.cookie.isNullOrBlank() || !session.oauthAccessToken.isNullOrBlank()) {
                 innerTube.getLikedVideos(session)
             } else {
                 emptyList()

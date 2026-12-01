@@ -281,7 +281,8 @@ class StrackAudioEngine {
   private previewPlayer: AudioPlayer | null = null;
   private previewTimer: ReturnType<typeof setInterval> | null = null;
   private initialized = false;
-  private activePlayToken = 0;
+  private mainPlayToken = 0;
+  private previewPlayToken = 0;
 
   async init() {
     if (this.initialized) return;
@@ -324,20 +325,20 @@ class StrackAudioEngine {
     track: Track,
     onStatus?: (status: PlaybackStatusPayload) => void
   ): Promise<void> {
-    const token = ++this.activePlayToken;
+    const token = ++this.mainPlayToken;
     await this.init();
     this.stopPreview();
     this.releaseMainPlayer();
 
     const sources = await resolvePlayableCandidates(track.videoId);
-    if (token !== this.activePlayToken) return;
+    if (token !== this.mainPlayToken) return;
 
     if (sources.length === 0) {
       throw new Error('No se encontró ningún stream de audio compatible para esta canción.');
     }
 
     const startCandidate = (index: number) => {
-      if (token !== this.activePlayToken) return;
+      if (token !== this.mainPlayToken) return;
       const src = sources[index];
       if (!src) {
         onStatus?.({
@@ -361,7 +362,7 @@ class StrackAudioEngine {
       let retried = false;
       let loadedOnce = false;
       const stallTimer = setTimeout(() => {
-        if (token !== this.activePlayToken || loadedOnce || retried) return;
+        if (token !== this.mainPlayToken || loadedOnce || retried) return;
         retried = true;
         if (index + 1 < sources.length) {
           startCandidate(index + 1);
@@ -369,7 +370,7 @@ class StrackAudioEngine {
       }, 6500);
 
       player.addListener('playbackStatusUpdate', (status) => {
-        if (token !== this.activePlayToken) {
+        if (token !== this.mainPlayToken) {
           clearTimeout(stallTimer);
           return;
         }
@@ -443,16 +444,17 @@ class StrackAudioEngine {
     onProgress?: (elapsedMs: number) => void,
     onError?: (err: string) => void
   ) {
-    const token = ++this.activePlayToken;
+    const token = ++this.previewPlayToken;
     await this.init();
+    if (token !== this.previewPlayToken) return;
 
     if (this.mainPlayer?.playing) {
       this.mainPlayer.pause();
     }
-    this.stopPreview();
+    this.releasePreviewPlayer();
 
     const sources = await resolvePlayableCandidates(videoId);
-    if (token !== this.activePlayToken) return;
+    if (token !== this.previewPlayToken) return;
     if (sources.length === 0) {
       onError?.('Sin preview disponible');
       return;
@@ -461,14 +463,14 @@ class StrackAudioEngine {
     const startSec = Math.max(0, previewStartMs / 1000);
 
     const startPreviewCandidate = (index: number) => {
-      if (token !== this.activePlayToken) return;
+      if (token !== this.previewPlayToken) return;
       const src = sources[index];
       if (!src) {
         onError?.('No se pudo reproducir el preview');
         return;
       }
 
-      this.stopPreview();
+      this.releasePreviewPlayer();
       const preview = createAudioPlayer(src, { updateInterval: 200 });
       this.previewPlayer = preview;
 
@@ -477,7 +479,7 @@ class StrackAudioEngine {
       let startedAt = 0;
 
       preview.addListener('playbackStatusUpdate', (status) => {
-        if (token !== this.activePlayToken) return;
+        if (token !== this.previewPlayToken) return;
         const errMsg = (status as unknown as { error?: string | null }).error;
         if (errMsg && !retried) {
           retried = true;
@@ -500,6 +502,7 @@ class StrackAudioEngine {
       preview.play();
 
       this.previewTimer = setInterval(() => {
+        if (token !== this.previewPlayToken) return;
         if (!startedAt || !preview.playing) return;
         const elapsed = Date.now() - startedAt;
         const loopedElapsed = elapsed % previewDurationMs;
@@ -523,7 +526,7 @@ class StrackAudioEngine {
     return true;
   }
 
-  stopPreview() {
+  private releasePreviewPlayer() {
     if (this.previewTimer) {
       clearInterval(this.previewTimer);
       this.previewTimer = null;
@@ -538,6 +541,11 @@ class StrackAudioEngine {
       }
       this.previewPlayer = null;
     }
+  }
+
+  stopPreview() {
+    this.previewPlayToken++;
+    this.releasePreviewPlayer();
   }
 }
 

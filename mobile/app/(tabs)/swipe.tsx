@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Dimensions,
   Image,
   Pressable,
@@ -9,6 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -52,12 +54,36 @@ export default function SwipeScreen() {
   const [previewPlaying, setPreviewPlaying] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [matchBanner, setMatchBanner] = useState<string | null>(null);
+  const [isScreenFocused, setIsScreenFocused] = useState(true);
 
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
 
   const currentCandidate = deck[0] ?? null;
   const nextCandidate = deck[1] ?? null;
+
+  // Stop swipe preview immediately when leaving Swipe mode (tab switch or backgrounding)
+  // while keeping normal playback untouched in background.
+  useFocusEffect(
+    useCallback(() => {
+      setIsScreenFocused(true);
+      return () => {
+        setIsScreenFocused(false);
+        setPreviewPlaying(false);
+        audioEngine.stopPreview();
+      };
+    }, [])
+  );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' && isScreenFocused) {
+        setPreviewPlaying(false);
+        audioEngine.stopPreview();
+      }
+    });
+    return () => sub.remove();
+  }, [isScreenFocused]);
 
   const loadDeck = useCallback(async (genre: string) => {
     try {
@@ -82,7 +108,7 @@ export default function SwipeScreen() {
   }, [selectedGenre, loadDeck]);
 
   useEffect(() => {
-    if (!currentCandidate) {
+    if (!isScreenFocused || !currentCandidate) {
       audioEngine.stopPreview();
       return;
     }
@@ -96,7 +122,7 @@ export default function SwipeScreen() {
       (elapsed) => setPreviewElapsedMs(elapsed),
       (err) => setPreviewError(err)
     );
-  }, [currentCandidate?.track.videoId]);
+  }, [isScreenFocused, currentCandidate?.track.videoId]);
 
   const completeSwipe = useCallback(
     async (direction: SwipeDirection) => {

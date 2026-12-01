@@ -14,6 +14,7 @@ import io.ktor.client.*
 import io.ktor.client.engine.cio.*
 import io.ktor.client.plugins.*
 import io.ktor.client.plugins.contentnegotiation.*
+import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
@@ -157,25 +158,42 @@ class InnerTubeClient {
         getRadioNext(videoId, AccountSession(cookie = cookie))
 
     suspend fun getUserPlaylists(session: AccountSession): List<PlaylistDto> {
-        if (session.cookie.isNullOrBlank()) return emptyList()
-        return runCatching {
-            withTubeSession(session) { tube ->
-                val resp = tube.browse(
-                    client = YouTubeClient.WEB_REMIX,
-                    browseId = "FEmusic_liked_playlists",
-                    setLogin = true
-                )
-                if (!resp.status.isSuccess()) return@withTubeSession emptyList()
-                val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
-                InnerTubeParser.parseUserPlaylists(obj)
+        val merged = mutableListOf<PlaylistDto>()
+        val seenIds = mutableSetOf<String>()
+
+        if (!session.cookie.isNullOrBlank()) {
+            runCatching {
+                withTubeSession(session) { tube ->
+                    val resp = tube.browse(
+                        client = YouTubeClient.WEB_REMIX,
+                        browseId = "FEmusic_liked_playlists",
+                        setLogin = true
+                    )
+                    if (!resp.status.isSuccess()) return@withTubeSession emptyList()
+                    val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                    InnerTubeParser.parseUserPlaylists(obj)
+                }
+            }.onFailure {
+                logger.warn("InnerTube getUserPlaylists failed: ${it.message}")
+            }.getOrDefault(emptyList()).forEach { pl ->
+                val cid = pl.ytPlaylistId ?: pl.id
+                if (seenIds.add(cid)) merged.add(pl)
             }
-        }.onFailure {
-            logger.warn("InnerTube getUserPlaylists failed: ${it.message}")
-        }.getOrDefault(emptyList())
+        }
+
+        val token = session.oauthAccessToken
+        if (!token.isNullOrBlank()) {
+            fetchOAuthPlaylists(token).forEach { pl ->
+                val cid = pl.ytPlaylistId ?: pl.id
+                if (seenIds.add(cid)) merged.add(pl)
+            }
+        }
+
+        return merged
     }
 
     suspend fun getPlaylistTracks(browseId: String, session: AccountSession?): List<TrackDto> {
-        return runCatching {
+        val items = runCatching {
             val normalizedId = when {
                 browseId.startsWith("VL") || browseId.startsWith("FE") || browseId == "LM" -> browseId
                 else -> "VL$browseId"
@@ -193,24 +211,39 @@ class InnerTubeClient {
         }.onFailure {
             logger.warn("InnerTube getPlaylistTracks failed for '$browseId': ${it.message}")
         }.getOrDefault(emptyList())
+
+        if (items.isNotEmpty()) return items
+        val token = session?.oauthAccessToken
+        if (!token.isNullOrBlank()) {
+            return fetchOAuthPlaylistTracks(browseId, token)
+        }
+        return emptyList()
     }
 
     suspend fun getLikedVideos(session: AccountSession): List<TrackDto> {
-        if (session.cookie.isNullOrBlank()) return emptyList()
-        return runCatching {
-            withTubeSession(session) { tube ->
-                val resp = tube.browse(
-                    client = YouTubeClient.WEB_REMIX,
-                    browseId = "FEmusic_liked_videos",
-                    setLogin = true
-                )
-                if (!resp.status.isSuccess()) return@withTubeSession emptyList()
-                val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
-                InnerTubeParser.parsePlaylistTracks(obj).map { it.copy(isLiked = true) }
-            }
-        }.onFailure {
-            logger.warn("InnerTube getLikedVideos failed: ${it.message}")
-        }.getOrDefault(emptyList())
+        if (!session.cookie.isNullOrBlank()) {
+            val ytLiked = runCatching {
+                withTubeSession(session) { tube ->
+                    val resp = tube.browse(
+                        client = YouTubeClient.WEB_REMIX,
+                        browseId = "FEmusic_liked_videos",
+                        setLogin = true
+                    )
+                    if (!resp.status.isSuccess()) return@withTubeSession emptyList()
+                    val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                    InnerTubeParser.parsePlaylistTracks(obj).map { it.copy(isLiked = true) }
+                }
+            }.onFailure {
+                logger.warn("InnerTube getLikedVideos failed: ${it.message}")
+            }.getOrDefault(emptyList())
+            if (ytLiked.isNotEmpty()) return ytLiked
+        }
+
+        val token = session.oauthAccessToken
+        if (!token.isNullOrBlank()) {
+            return fetchOAuthLikedVideos(token)
+        }
+        return emptyList()
     }
 
     suspend fun resolveAudioStream(videoId: String, session: AccountSession? = null): ResolvedStream? {
@@ -263,15 +296,22 @@ class InnerTubeClient {
         resolveAudioStream(videoId, AccountSession(cookie = cookie))
 
     suspend fun likeTrack(videoId: String, session: AccountSession?): Boolean {
-        if (session?.cookie.isNullOrBlank()) return false
-        return runCatching {
-            withTubeSession(session) { tube ->
-                val resp = tube.likeVideo(YouTubeClient.WEB_REMIX, videoId)
-                resp.status.isSuccess()
-            }
-        }.onFailure {
-            logger.warn("InnerTube likeTrack failed for '$videoId': ${it.message}")
-        }.getOrDefault(false)
+        if (!session?.cookie.isNullOrBlank()) {
+            val ok = runCatching {
+                withTubeSession(session) { tube ->
+                    val resp = tube.likeVideo(YouTubeClient.WEB_REMIX, videoId)
+                    resp.status.isSuccess()
+                }
+            }.onFailure {
+                logger.warn("InnerTube likeTrack failed for '$videoId': ${it.message}")
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        val token = session?.oauthAccessToken
+        if (!token.isNullOrBlank()) {
+            return rateOAuthLike(videoId, token)
+        }
+        return false
     }
 
     suspend fun likeTrack(videoId: String, cookie: String?): Boolean =
@@ -282,6 +322,7 @@ class InnerTubeClient {
      * 1. POST playlist/create with title + privacyStatus="PRIVATE"
      * 2. Optionally update description via browse/edit_playlist
      * 3. Add tracks sequentially via browse/edit_playlist (ACTION_ADD_VIDEO), checking STATUS_SUCCEEDED.
+     * Falls back cleanly to Google OAuth Data API v3 when using OAuth accessToken without cookies.
      */
     suspend fun createPlaylistAndAddTracks(
         title: String,
@@ -289,36 +330,190 @@ class InnerTubeClient {
         videoIds: List<String>,
         session: AccountSession?
     ): String? {
-        if (session?.cookie.isNullOrBlank() || videoIds.isEmpty()) return null
-        return runCatching {
-            withTubeSession(session) { tube ->
-                val createResp = tube.createPlaylist(YouTubeClient.WEB_REMIX, title.trim())
-                if (!createResp.status.isSuccess()) {
-                    logger.warn("createPlaylist failed with HTTP ${createResp.status.value}")
-                    return@withTubeSession null
-                }
-                val createObj = json.parseToJsonElement(createResp.bodyAsText()).jsonObject
-                val playlistId = createObj["playlistId"]?.jsonPrimitive?.contentOrNull
-                    ?: return@withTubeSession null
-
-                if (description.isNotBlank()) {
-                    runCatching {
-                        tube.setPlaylistDescription(YouTubeClient.WEB_REMIX, playlistId, description.trim())
+        if (videoIds.isEmpty()) return null
+        if (!session?.cookie.isNullOrBlank()) {
+            val ytId = runCatching {
+                withTubeSession(session) { tube ->
+                    val createResp = tube.createPlaylist(YouTubeClient.WEB_REMIX, title.trim())
+                    if (!createResp.status.isSuccess()) {
+                        logger.warn("createPlaylist failed with HTTP ${createResp.status.value}")
+                        return@withTubeSession null
                     }
-                }
+                    val createObj = json.parseToJsonElement(createResp.bodyAsText()).jsonObject
+                    val playlistId = createObj["playlistId"]?.jsonPrimitive?.contentOrNull
+                        ?: return@withTubeSession null
 
-                for (vid in videoIds.distinct()) {
-                    val addResp = tube.addToPlaylist(YouTubeClient.WEB_REMIX, playlistId, vid)
-                    if (!addResp.status.isSuccess()) {
-                        logger.warn("addToPlaylist failed for '$vid' into '$playlistId': HTTP ${addResp.status.value}")
+                    if (description.isNotBlank()) {
+                        runCatching {
+                            tube.setPlaylistDescription(YouTubeClient.WEB_REMIX, playlistId, description.trim())
+                        }
                     }
-                    delay(120)
+
+                    for (vid in videoIds.distinct()) {
+                        val addResp = tube.addToPlaylist(YouTubeClient.WEB_REMIX, playlistId, vid)
+                        if (!addResp.status.isSuccess()) {
+                            logger.warn("addToPlaylist failed for '$vid' into '$playlistId': HTTP ${addResp.status.value}")
+                        }
+                        delay(120)
+                    }
+                    playlistId
                 }
-                playlistId
+            }.onFailure {
+                logger.warn("InnerTube createPlaylistAndAddTracks failed: ${it.message}")
+            }.getOrNull()
+            if (ytId != null) return ytId
+        }
+
+        val token = session?.oauthAccessToken
+        if (!token.isNullOrBlank()) {
+            return createOAuthPlaylist(title, description, videoIds, token)
+        }
+        return null
+    }
+
+    private suspend fun fetchOAuthPlaylists(accessToken: String): List<PlaylistDto> = runCatching {
+        val resp = httpClient.get("https://www.googleapis.com/youtube/v3/playlists") {
+            parameter("part", "snippet,contentDetails")
+            parameter("mine", "true")
+            parameter("maxResults", "50")
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+        }
+        if (!resp.status.isSuccess()) return@runCatching emptyList()
+        val items = json.parseToJsonElement(resp.bodyAsText()).jsonObject["items"]?.jsonArray ?: return@runCatching emptyList()
+        items.mapNotNull { el ->
+            val obj = el.jsonObject
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val snippet = obj["snippet"]?.jsonObject
+            val title = snippet?.get("title")?.jsonPrimitive?.contentOrNull ?: "Playlist YT Music"
+            val desc = snippet?.get("description")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: "Sincronizada vía Google OAuth"
+            val count = obj["contentDetails"]?.jsonObject?.get("itemCount")?.jsonPrimitive?.intOrNull ?: 0
+            val cover = bestDataApiThumb(snippet?.get("thumbnails")?.jsonObject, null)
+            PlaylistDto(
+                id = "yt-$id",
+                title = title,
+                description = desc,
+                source = "YOUTUBE_MUSIC",
+                ytPlaylistId = id,
+                trackCount = count,
+                coverUrl = cover.ifBlank { null },
+                tracks = emptyList()
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    private suspend fun fetchOAuthPlaylistTracks(playlistId: String, accessToken: String): List<TrackDto> = runCatching {
+        val cleanId = playlistId.removePrefix("VL")
+        if (cleanId == "LM" || cleanId == "FEmusic_liked_videos") {
+            return@runCatching fetchOAuthLikedVideos(accessToken)
+        }
+        val resp = httpClient.get("https://www.googleapis.com/youtube/v3/playlistItems") {
+            parameter("part", "snippet,contentDetails")
+            parameter("playlistId", cleanId)
+            parameter("maxResults", "50")
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+        }
+        if (!resp.status.isSuccess()) return@runCatching emptyList()
+        val items = json.parseToJsonElement(resp.bodyAsText()).jsonObject["items"]?.jsonArray ?: return@runCatching emptyList()
+        items.mapNotNull { el ->
+            val obj = el.jsonObject
+            val snippet = obj["snippet"]?.jsonObject
+            val vid = obj["contentDetails"]?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
+                ?: snippet?.get("resourceId")?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
+                ?: return@mapNotNull null
+            val title = snippet?.get("title")?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            if (title == "Deleted video" || title == "Private video") return@mapNotNull null
+            val rawArtist = snippet["videoOwnerChannelTitle"]?.jsonPrimitive?.contentOrNull
+                ?: snippet["channelTitle"]?.jsonPrimitive?.contentOrNull
+                ?: "YouTube Music"
+            val artist = rawArtist.replace(Regex("\\s*-\\s*Topic$", RegexOption.IGNORE_CASE), "").trim().ifBlank { "YouTube Music" }
+            val thumb = bestDataApiThumb(snippet["thumbnails"]?.jsonObject, vid)
+            TrackDto(videoId = vid, title = title, artist = artist, durationMs = 185_000L, thumbnailUrl = thumb)
+        }.distinctBy { it.videoId }
+    }.getOrDefault(emptyList())
+
+    private suspend fun fetchOAuthLikedVideos(accessToken: String): List<TrackDto> = runCatching {
+        val resp = httpClient.get("https://www.googleapis.com/youtube/v3/videos") {
+            parameter("part", "snippet,contentDetails")
+            parameter("myRating", "like")
+            parameter("maxResults", "50")
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+        }
+        if (!resp.status.isSuccess()) return@runCatching emptyList()
+        val items = json.parseToJsonElement(resp.bodyAsText()).jsonObject["items"]?.jsonArray ?: return@runCatching emptyList()
+        items.mapNotNull { el ->
+            val obj = el.jsonObject
+            val vid = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val snippet = obj["snippet"]?.jsonObject
+            val title = snippet?.get("title")?.jsonPrimitive?.contentOrNull ?: "Track $vid"
+            val rawArtist = snippet?.get("channelTitle")?.jsonPrimitive?.contentOrNull ?: "YouTube Music"
+            val artist = rawArtist.replace(Regex("\\s*-\\s*Topic$", RegexOption.IGNORE_CASE), "").trim().ifBlank { "YouTube Music" }
+            val thumb = bestDataApiThumb(snippet?.get("thumbnails")?.jsonObject, vid)
+            TrackDto(videoId = vid, title = title, artist = artist, durationMs = 185_000L, thumbnailUrl = thumb, isLiked = true)
+        }
+    }.getOrDefault(emptyList())
+
+    private suspend fun rateOAuthLike(videoId: String, accessToken: String): Boolean = runCatching {
+        val resp = httpClient.post("https://www.googleapis.com/youtube/v3/videos/rate") {
+            parameter("id", videoId)
+            parameter("rating", "like")
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+        }
+        resp.status.isSuccess()
+    }.getOrDefault(false)
+
+    private suspend fun createOAuthPlaylist(
+        title: String,
+        description: String,
+        videoIds: List<String>,
+        accessToken: String
+    ): String? = runCatching {
+        val body = buildJsonObject {
+            putJsonObject("snippet") {
+                put("title", title.trim())
+                put("description", description.trim().ifBlank { "Exported via Strackthat" })
             }
-        }.onFailure {
-            logger.warn("InnerTube createPlaylistAndAddTracks failed: ${it.message}")
-        }.getOrNull()
+            putJsonObject("status") {
+                put("privacyStatus", "private")
+            }
+        }
+        val resp = httpClient.post("https://www.googleapis.com/youtube/v3/playlists") {
+            parameter("part", "snippet,status")
+            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            contentType(ContentType.Application.Json)
+            setBody(body.toString())
+        }
+        if (!resp.status.isSuccess()) return@runCatching null
+        val playlistId = json.parseToJsonElement(resp.bodyAsText()).jsonObject["id"]?.jsonPrimitive?.contentOrNull
+            ?: return@runCatching null
+
+        for (vid in videoIds.distinct().take(40)) {
+            runCatching {
+                val itemBody = buildJsonObject {
+                    putJsonObject("snippet") {
+                        put("playlistId", playlistId)
+                        putJsonObject("resourceId") {
+                            put("kind", "youtube#video")
+                            put("videoId", vid)
+                        }
+                    }
+                }
+                httpClient.post("https://www.googleapis.com/youtube/v3/playlistItems") {
+                    parameter("part", "snippet")
+                    header(HttpHeaders.Authorization, "Bearer $accessToken")
+                    contentType(ContentType.Application.Json)
+                    setBody(itemBody.toString())
+                }
+            }
+        }
+        playlistId
+    }.getOrNull()
+
+    private fun bestDataApiThumb(thumbs: JsonObject?, fallbackId: String?): String {
+        val url = listOf("maxres", "high", "medium", "default").firstNotNullOfOrNull { key ->
+            thumbs?.get(key)?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+        }
+        return url ?: fallbackId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" } ?: ""
     }
 
     suspend fun createPlaylistAndAddTracks(

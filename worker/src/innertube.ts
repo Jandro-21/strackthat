@@ -124,10 +124,24 @@ let cachedVisitorData: { value: string; expiresAt: number } | null = null;
 
 function sessionFromInput(input?: string | AccountSession | null): AccountSession {
   if (!input) {
-    return { cookie: null, visitorData: null, dataSyncId: null, authUser: '0', delegatedSessionId: null };
+    return {
+      cookie: null,
+      oauthAccessToken: null,
+      visitorData: null,
+      dataSyncId: null,
+      authUser: '0',
+      delegatedSessionId: null,
+    };
   }
   if (typeof input === 'string') {
-    return { cookie: input, visitorData: null, dataSyncId: null, authUser: '0', delegatedSessionId: null };
+    return {
+      cookie: input,
+      oauthAccessToken: null,
+      visitorData: null,
+      dataSyncId: null,
+      authUser: '0',
+      delegatedSessionId: null,
+    };
   }
   return input;
 }
@@ -476,90 +490,267 @@ export async function getHomeSections(
   }
 }
 
-export async function getUserPlaylists(session: AccountSession): Promise<PlaylistDto[]> {
-  if (!session.cookie) return [];
+const YT_DATA_API_BASE = 'https://www.googleapis.com/youtube/v3';
+
+function parseIso8601DurationMs(iso?: string | null): number {
+  if (!iso) return 180_000;
+  const match = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  if (!match) return 180_000;
+  const h = Number.parseInt(match[1] ?? '0', 10);
+  const m = Number.parseInt(match[2] ?? '0', 10);
+  const sec = Number.parseInt(match[3] ?? '0', 10);
+  return Math.max(30_000, (h * 3600 + m * 60 + sec) * 1000);
+}
+
+function cleanChannelTitle(raw?: string | null): string {
+  return (raw || 'YouTube Music').replace(/\s*-\s*Topic$/i, '').trim() || 'YouTube Music';
+}
+
+function bestDataApiThumb(thumbs: any, fallbackVideoId?: string): string {
+  return (
+    thumbs?.maxres?.url ??
+    thumbs?.high?.url ??
+    thumbs?.medium?.url ??
+    thumbs?.default?.url ??
+    (fallbackVideoId ? `https://i.ytimg.com/vi/${fallbackVideoId}/hqdefault.jpg` : '')
+  );
+}
+
+async function fetchOAuthPlaylists(accessToken: string): Promise<PlaylistDto[]> {
   try {
-    const resp = await postInnerTube(
-      'browse',
-      (visitorData) => ({
-        context: buildContext(CLIENTS.WEB_REMIX, session, visitorData, true),
-        browseId: 'FEmusic_liked_playlists',
-      }),
-      session,
-      CLIENTS.WEB_REMIX,
-      { setLogin: true }
+    const res = await fetch(
+      `${YT_DATA_API_BASE}/playlists?part=snippet,contentDetails&mine=true&maxResults=50`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
     );
-
-    const playlists: PlaylistDto[] = [];
-    const seenIds = new Set<string>();
-
-    const twoRowItems: any[] = [];
-    collectByKey(resp, 'musicTwoRowItemRenderer', twoRowItems);
-    for (const item of twoRowItems) {
-      const browseId = item?.navigationEndpoint?.browseEndpoint?.browseId;
-      if (typeof browseId !== 'string') continue;
-      if (!browseId.startsWith('VL') && browseId !== 'LM') continue;
-      const cleanId = browseId.replace(/^VL/, '');
-      if (cleanId === 'SE' || seenIds.has(cleanId)) continue;
-      const title = textRuns(item?.title);
-      if (!title) continue;
-      seenIds.add(cleanId);
-      const subtitle = textRuns(item?.subtitle) ?? '';
-      const countMatch = subtitle.match(/(\d+)/);
-      playlists.push({
-        id: `yt-${cleanId}`,
-        title,
-        description: subtitle || 'Playlist de YouTube Music',
-        source: 'YOUTUBE_MUSIC',
-        ytPlaylistId: cleanId,
-        trackCount: countMatch ? Number.parseInt(countMatch[1], 10) : 0,
-        coverUrl: extractThumb(item?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail) || null,
-        tracks: [],
-      });
-    }
-
-    const listItems: any[] = [];
-    collectByKey(resp, 'musicResponsiveListItemRenderer', listItems);
-    for (const item of listItems) {
-      const browseId = item?.navigationEndpoint?.browseEndpoint?.browseId;
-      if (typeof browseId !== 'string') continue;
-      if (!browseId.startsWith('VL') && browseId !== 'LM') continue;
-      const cleanId = browseId.replace(/^VL/, '');
-      if (cleanId === 'SE' || seenIds.has(cleanId)) continue;
-      const flex = item?.flexColumns;
-      const title = Array.isArray(flex)
-        ? textRuns(flex[0]?.musicResponsiveListItemFlexColumnRenderer?.text)
-        : null;
-      if (!title) continue;
-      seenIds.add(cleanId);
-      const subtitle = Array.isArray(flex)
-        ? textRuns(flex[1]?.musicResponsiveListItemFlexColumnRenderer?.text) ?? ''
-        : '';
-      const countMatch = subtitle.match(/(\d+)/);
-      playlists.push({
-        id: `yt-${cleanId}`,
-        title,
-        description: subtitle || 'Playlist de YouTube Music',
-        source: 'YOUTUBE_MUSIC',
-        ytPlaylistId: cleanId,
-        trackCount: countMatch ? Number.parseInt(countMatch[1], 10) : 0,
-        coverUrl: extractThumb(item?.thumbnail?.musicThumbnailRenderer?.thumbnail) || null,
-        tracks: [],
-      });
-    }
-
-    return playlists;
+    if (!res.ok) return [];
+    const data = (await res.json()) as { items?: any[] };
+    return (data.items ?? []).map((item) => ({
+      id: `yt-${item.id}`,
+      title: item.snippet?.title || 'Playlist YT Music',
+      description: item.snippet?.description || 'Sincronizada vía Google OAuth',
+      source: 'YOUTUBE_MUSIC',
+      ytPlaylistId: item.id,
+      trackCount: Number(item.contentDetails?.itemCount ?? 0),
+      coverUrl: bestDataApiThumb(item.snippet?.thumbnails) || null,
+      tracks: [],
+    }));
   } catch {
     return [];
   }
+}
+
+async function fetchOAuthPlaylistTracks(playlistId: string, accessToken: string): Promise<TrackDto[]> {
+  try {
+    const cleanId = playlistId.replace(/^VL/, '');
+    if (cleanId === 'LM' || cleanId === 'FEmusic_liked_videos') {
+      return fetchOAuthLikedVideos(accessToken);
+    }
+    const res = await fetch(
+      `${YT_DATA_API_BASE}/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(cleanId)}&maxResults=50`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { items?: any[] };
+    const seen = new Set<string>();
+    const tracks: TrackDto[] = [];
+    for (const item of data.items ?? []) {
+      const videoId = item.contentDetails?.videoId ?? item.snippet?.resourceId?.videoId;
+      const title = item.snippet?.title;
+      if (!videoId || !title || title === 'Deleted video' || title === 'Private video' || seen.has(videoId)) {
+        continue;
+      }
+      seen.add(videoId);
+      tracks.push({
+        videoId,
+        title,
+        artist: cleanChannelTitle(item.snippet?.videoOwnerChannelTitle ?? item.snippet?.channelTitle),
+        durationMs: 185_000,
+        thumbnailUrl: bestDataApiThumb(item.snippet?.thumbnails, videoId),
+      });
+    }
+    return tracks;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchOAuthLikedVideos(accessToken: string): Promise<TrackDto[]> {
+  try {
+    const res = await fetch(
+      `${YT_DATA_API_BASE}/videos?part=snippet,contentDetails&myRating=like&maxResults=50`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { items?: any[] };
+    return (data.items ?? []).map((item) => ({
+      videoId: item.id,
+      title: item.snippet?.title || `Track ${item.id}`,
+      artist: cleanChannelTitle(item.snippet?.channelTitle),
+      durationMs: parseIso8601DurationMs(item.contentDetails?.duration),
+      thumbnailUrl: bestDataApiThumb(item.snippet?.thumbnails, item.id),
+      isLiked: true,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function rateOAuthLike(videoId: string, accessToken: string): Promise<boolean> {
+  try {
+    const res = await fetch(
+      `${YT_DATA_API_BASE}/videos/rate?id=${encodeURIComponent(videoId)}&rating=like`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function createOAuthPlaylist(
+  title: string,
+  description: string,
+  videoIds: string[],
+  accessToken: string
+): Promise<string | null> {
+  try {
+    const createRes = await fetch(`${YT_DATA_API_BASE}/playlists?part=snippet,status`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        snippet: {
+          title: title.trim(),
+          description: description.trim() || 'Exported via Strackthat',
+        },
+        status: { privacyStatus: 'private' },
+      }),
+    });
+    if (!createRes.ok) return null;
+    const created = (await createRes.json()) as { id?: string };
+    if (!created.id) return null;
+
+    for (const vid of Array.from(new Set(videoIds)).slice(0, 40)) {
+      await fetch(`${YT_DATA_API_BASE}/playlistItems?part=snippet`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          snippet: {
+            playlistId: created.id,
+            resourceId: { kind: 'youtube#video', videoId: vid },
+          },
+        }),
+      }).catch(() => {});
+    }
+    return created.id;
+  } catch {
+    return null;
+  }
+}
+
+export async function getUserPlaylists(session: AccountSession): Promise<PlaylistDto[]> {
+  const results: PlaylistDto[] = [];
+  const seenIds = new Set<string>();
+
+  if (session.cookie) {
+    try {
+      const resp = await postInnerTube(
+        'browse',
+        (visitorData) => ({
+          context: buildContext(CLIENTS.WEB_REMIX, session, visitorData, true),
+          browseId: 'FEmusic_liked_playlists',
+        }),
+        session,
+        CLIENTS.WEB_REMIX,
+        { setLogin: true }
+      );
+
+      const twoRowItems: any[] = [];
+      collectByKey(resp, 'musicTwoRowItemRenderer', twoRowItems);
+      for (const item of twoRowItems) {
+        const browseId = item?.navigationEndpoint?.browseEndpoint?.browseId;
+        if (typeof browseId !== 'string') continue;
+        if (!browseId.startsWith('VL') && browseId !== 'LM') continue;
+        const cleanId = browseId.replace(/^VL/, '');
+        if (cleanId === 'SE' || seenIds.has(cleanId)) continue;
+        const title = textRuns(item?.title);
+        if (!title) continue;
+        seenIds.add(cleanId);
+        const subtitle = textRuns(item?.subtitle) ?? '';
+        const countMatch = subtitle.match(/(\d+)/);
+        results.push({
+          id: `yt-${cleanId}`,
+          title,
+          description: subtitle || 'Playlist de YouTube Music',
+          source: 'YOUTUBE_MUSIC',
+          ytPlaylistId: cleanId,
+          trackCount: countMatch ? Number.parseInt(countMatch[1], 10) : 0,
+          coverUrl: extractThumb(item?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail) || null,
+          tracks: [],
+        });
+      }
+
+      const listItems: any[] = [];
+      collectByKey(resp, 'musicResponsiveListItemRenderer', listItems);
+      for (const item of listItems) {
+        const browseId = item?.navigationEndpoint?.browseEndpoint?.browseId;
+        if (typeof browseId !== 'string') continue;
+        if (!browseId.startsWith('VL') && browseId !== 'LM') continue;
+        const cleanId = browseId.replace(/^VL/, '');
+        if (cleanId === 'SE' || seenIds.has(cleanId)) continue;
+        const flex = item?.flexColumns;
+        const title = Array.isArray(flex)
+          ? textRuns(flex[0]?.musicResponsiveListItemFlexColumnRenderer?.text)
+          : null;
+        if (!title) continue;
+        seenIds.add(cleanId);
+        const subtitle = Array.isArray(flex)
+          ? textRuns(flex[1]?.musicResponsiveListItemFlexColumnRenderer?.text) ?? ''
+          : '';
+        const countMatch = subtitle.match(/(\d+)/);
+        results.push({
+          id: `yt-${cleanId}`,
+          title,
+          description: subtitle || 'Playlist de YouTube Music',
+          source: 'YOUTUBE_MUSIC',
+          ytPlaylistId: cleanId,
+          trackCount: countMatch ? Number.parseInt(countMatch[1], 10) : 0,
+          coverUrl: extractThumb(item?.thumbnail?.musicThumbnailRenderer?.thumbnail) || null,
+          tracks: [],
+        });
+      }
+    } catch {
+      // fall through to OAuth
+    }
+  }
+
+  if (session.oauthAccessToken) {
+    const oauthList = await fetchOAuthPlaylists(session.oauthAccessToken);
+    for (const pl of oauthList) {
+      if (pl.ytPlaylistId && !seenIds.has(pl.ytPlaylistId)) {
+        seenIds.add(pl.ytPlaylistId);
+        results.push(pl);
+      }
+    }
+  }
+
+  return results;
 }
 
 export async function getPlaylistTracks(
   browseId: string,
   session?: string | AccountSession | null
 ): Promise<TrackDto[]> {
+  const s = sessionFromInput(session);
   try {
-    const s = sessionFromInput(session);
     const normalizedId =
       browseId.startsWith('VL') || browseId.startsWith('FE') || browseId === 'LM'
         ? browseId
@@ -579,16 +770,27 @@ export async function getPlaylistTracks(
       const parsed = parseResponsiveItem(item);
       if (parsed && !map.has(parsed.videoId)) map.set(parsed.videoId, parsed);
     }
-    return Array.from(map.values());
+    const items = Array.from(map.values());
+    if (items.length > 0) return items;
   } catch {
-    return [];
+    // fallback to Google OAuth Data API v3 below
   }
+
+  if (s.oauthAccessToken) {
+    return fetchOAuthPlaylistTracks(browseId, s.oauthAccessToken);
+  }
+  return [];
 }
 
 export async function getLikedVideos(session: AccountSession): Promise<TrackDto[]> {
-  if (!session.cookie) return [];
-  const tracks = await getPlaylistTracks('FEmusic_liked_videos', session);
-  return tracks.map((t) => ({ ...t, isLiked: true }));
+  if (session.cookie) {
+    const tracks = await getPlaylistTracks('FEmusic_liked_videos', session);
+    if (tracks.length > 0) return tracks.map((t) => ({ ...t, isLiked: true }));
+  }
+  if (session.oauthAccessToken) {
+    return fetchOAuthLikedVideos(session.oauthAccessToken);
+  }
+  return [];
 }
 
 export async function getRadioNext(
@@ -740,22 +942,27 @@ export async function likeTrack(
   inputSession?: string | AccountSession | null
 ): Promise<boolean> {
   const s = sessionFromInput(inputSession);
-  if (!s.cookie) return false;
-  try {
-    await postInnerTube(
-      'like/like',
-      (visitorData) => ({
-        context: buildContext(CLIENTS.WEB_REMIX, s, visitorData, true),
-        target: { videoId },
-      }),
-      s,
-      CLIENTS.WEB_REMIX,
-      { setLogin: true }
-    );
-    return true;
-  } catch {
-    return false;
+  if (s.cookie) {
+    try {
+      await postInnerTube(
+        'like/like',
+        (visitorData) => ({
+          context: buildContext(CLIENTS.WEB_REMIX, s, visitorData, true),
+          target: { videoId },
+        }),
+        s,
+        CLIENTS.WEB_REMIX,
+        { setLogin: true }
+      );
+      return true;
+    } catch {
+      // fall through to OAuth
+    }
   }
+  if (s.oauthAccessToken) {
+    return rateOAuthLike(videoId, s.oauthAccessToken);
+  }
+  return false;
 }
 
 /**
@@ -763,6 +970,7 @@ export async function likeTrack(
  * 1. playlist/create with title & privacyStatus="PRIVATE"
  * 2. browse/edit_playlist to set description
  * 3. browse/edit_playlist with ACTION_ADD_VIDEO chunks checking STATUS_SUCCEEDED.
+ * Falls back cleanly to Google OAuth Data API v3 when using accessToken without cookies.
  */
 export async function createYtPlaylist(
   title: string,
@@ -773,67 +981,73 @@ export async function createYtPlaylist(
   const s = sessionFromInput(inputSession);
   const cleanTitle = title.trim();
   const uniqueIds = Array.from(new Set(videoIds.filter(Boolean)));
-  if (!s.cookie || !cleanTitle || uniqueIds.length === 0) return null;
+  if ((!s.cookie && !s.oauthAccessToken) || !cleanTitle || uniqueIds.length === 0) return null;
 
-  try {
-    const createResp = await postInnerTube(
-      'playlist/create',
-      (visitorData) => ({
-        context: buildContext(CLIENTS.WEB_REMIX, s, visitorData, true),
-        title: cleanTitle,
-        privacyStatus: 'PRIVATE',
-      }),
-      s,
-      CLIENTS.WEB_REMIX,
-      { setLogin: true }
-    );
-
-    const playlistId =
-      typeof createResp?.playlistId === 'string'
-        ? createResp.playlistId.replace(/^VL/, '')
-        : null;
-    if (!playlistId) return null;
-
-    if (description.trim()) {
-      await postInnerTube(
-        'browse/edit_playlist',
+  if (s.cookie) {
+    try {
+      const createResp = await postInnerTube(
+        'playlist/create',
         (visitorData) => ({
           context: buildContext(CLIENTS.WEB_REMIX, s, visitorData, true),
-          playlistId,
-          actions: [
-            {
-              action: 'ACTION_SET_PLAYLIST_DESCRIPTION',
-              playlistDescription: description.trim(),
-            },
-          ],
-        }),
-        s,
-        CLIENTS.WEB_REMIX,
-        { setLogin: true }
-      ).catch(() => {});
-    }
-
-    // Batch add tracks (Metrolist uses ACTION_ADD_VIDEO against browse/edit_playlist)
-    for (let i = 0; i < uniqueIds.length; i += 40) {
-      const batch = uniqueIds.slice(i, i + 40);
-      await postInnerTube(
-        'browse/edit_playlist',
-        (visitorData) => ({
-          context: buildContext(CLIENTS.WEB_REMIX, s, visitorData, true),
-          playlistId,
-          actions: batch.map((addedVideoId) => ({
-            action: 'ACTION_ADD_VIDEO',
-            addedVideoId,
-          })),
+          title: cleanTitle,
+          privacyStatus: 'PRIVATE',
         }),
         s,
         CLIENTS.WEB_REMIX,
         { setLogin: true }
       );
-    }
 
-    return playlistId;
-  } catch {
-    return null;
+      const playlistId =
+        typeof createResp?.playlistId === 'string'
+          ? createResp.playlistId.replace(/^VL/, '')
+          : null;
+      if (playlistId) {
+        if (description.trim()) {
+          await postInnerTube(
+            'browse/edit_playlist',
+            (visitorData) => ({
+              context: buildContext(CLIENTS.WEB_REMIX, s, visitorData, true),
+              playlistId,
+              actions: [
+                {
+                  action: 'ACTION_SET_PLAYLIST_DESCRIPTION',
+                  playlistDescription: description.trim(),
+                },
+              ],
+            }),
+            s,
+            CLIENTS.WEB_REMIX,
+            { setLogin: true }
+          ).catch(() => {});
+        }
+
+        for (let i = 0; i < uniqueIds.length; i += 40) {
+          const batch = uniqueIds.slice(i, i + 40);
+          await postInnerTube(
+            'browse/edit_playlist',
+            (visitorData) => ({
+              context: buildContext(CLIENTS.WEB_REMIX, s, visitorData, true),
+              playlistId,
+              actions: batch.map((addedVideoId) => ({
+                action: 'ACTION_ADD_VIDEO',
+                addedVideoId,
+              })),
+            }),
+            s,
+            CLIENTS.WEB_REMIX,
+            { setLogin: true }
+          );
+        }
+
+        return playlistId;
+      }
+    } catch {
+      // fall through to OAuth
+    }
   }
+
+  if (s.oauthAccessToken) {
+    return createOAuthPlaylist(cleanTitle, description, uniqueIds, s.oauthAccessToken);
+  }
+  return null;
 }

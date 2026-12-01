@@ -2,9 +2,9 @@ import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Check, KeyRound, Palette, Server, UserCheck } from 'lucide-react-native';
-import { strackthatApi } from '../../src/api/client';
+import { Check, LogOut, Palette, Server, UserCheck } from 'lucide-react-native';
 import { BrutalButton } from '../../src/components/BrutalButton';
+import { clearWebViewCookies } from '../../modules/yt-cookie-bridge';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import { useSettingsStore } from '../../src/store/useSettingsStore';
 import { BackgroundThemeId, brutalCardStyle, STRACK_THEMES } from '../../src/theme/themes';
@@ -23,7 +23,6 @@ export default function SettingsScreen() {
   const { email, displayName, accounts, activeAccountId, logout } = useAuthStore();
 
   const [draftApiUrl, setDraftApiUrl] = useState(apiUrl);
-  const [ytCookie, setYtCookie] = useState('');
 
   const activeAccount = accounts.find((a) => a.accountId === activeAccountId);
 
@@ -32,15 +31,18 @@ export default function SettingsScreen() {
     Alert.alert('Guardado', 'URL del servidor actualizada.');
   };
 
-  const handleBindCookie = async () => {
-    if (!ytCookie.trim()) return;
-    try {
-      await strackthatApi.linkYtMusicCookie(ytCookie.trim(), activeAccountId ?? undefined);
-      setYtCookie('');
-      Alert.alert('Sesión vinculada', 'Tus "Me gusta" y Mixes ahora sincronizan con YouTube Music.');
-    } catch (err) {
-      Alert.alert('Error', err instanceof Error ? err.message : 'No se pudo vincular la cookie');
-    }
+  const handleLogout = () => {
+    Alert.alert('Cerrar sesión', '¿Seguro que quieres cerrar tu sesión de Google y YouTube Music?', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Cerrar sesión',
+        style: 'destructive',
+        onPress: async () => {
+          clearWebViewCookies();
+          await logout();
+        },
+      },
+    ]);
   };
 
   return (
@@ -116,41 +118,14 @@ export default function SettingsScreen() {
               style={{ flex: 1 }}
             />
             {email ? (
-              <BrutalButton label="Salir" onPress={logout} bgColor={theme.accentPink} />
+              <BrutalButton
+                label="Cerrar sesión"
+                onPress={handleLogout}
+                bgColor={theme.accentPink}
+                icon={<LogOut size={16} color="#09090B" strokeWidth={2.5} />}
+              />
             ) : null}
           </View>
-        </View>
-
-        {/* Cookie manual opcional */}
-        <View style={[brutalCardStyle(theme), styles.section, { backgroundColor: theme.surface }]}>
-          <View style={styles.sectionHead}>
-            <KeyRound size={18} color={theme.accentYellow} strokeWidth={2.5} />
-            <Text style={[styles.sectionTitle, { color: theme.text }]}>
-              VINCULAR COOKIE MANUAL (OPCIONAL)
-            </Text>
-          </View>
-          <Text style={[styles.infoText, { color: theme.textMuted }]}>
-            Si prefieres no usar el login web integrado, puedes pegar aquí tus cookies de music.youtube.com (SAPISID).
-          </Text>
-          <TextInput
-            value={ytCookie}
-            onChangeText={setYtCookie}
-            placeholder="SAPISID=...; __Secure-3PAPISID=..."
-            placeholderTextColor={theme.textMuted}
-            style={[
-              styles.input,
-              {
-                backgroundColor: theme.surfaceAlt,
-                borderColor: theme.borderSoft,
-                color: theme.text,
-              },
-            ]}
-          />
-          <BrutalButton
-            label="Vincular Cookie YT Music"
-            onPress={handleBindCookie}
-            bgColor={theme.accentYellow}
-          />
         </View>
 
         {/* URL del Backend */}

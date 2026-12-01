@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -18,6 +19,7 @@ import { WebView, WebViewMessageEvent, WebViewNavigation } from 'react-native-we
 const SafeWebView = WebView as unknown as React.ComponentType<any>;
 import {
   CheckCircle2,
+  ChevronDown,
   Globe,
   KeyRound,
   LogIn,
@@ -47,8 +49,9 @@ const HAS_NATIVE_GOOGLE_OAUTH = Boolean(
 const CHROME_MOBILE_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
+// Google AccountChooser lets users pick an already signed-in Google account with 1 tap without re-typing password
 const YT_MUSIC_LOGIN_URL =
-  'https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=es';
+  'https://accounts.google.com/AccountChooser?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=es';
 
 function mergeCookieStrings(nativeCookie: string | null, webCookie: string): string {
   const map = new Map<string, string>();
@@ -86,10 +89,10 @@ const EXTRACT_SESSION_JS = `
     };
     var loggedIn = Boolean(ytGet('LOGGED_IN')) || (host === 'music.youtube.com' && hasSapisid);
     if (host === 'music.youtube.com' && hasSapisid && loggedIn) {
-      var imgEl = document.querySelector('ytmusic-settings-button img, #avatar-btn img');
+      var imgEl = document.querySelector('ytmusic-settings-button img, #avatar-btn img, yt-img-shadow img[src*="googleusercontent"], img[src*="yt3.googleusercontent"]');
       var avatar = imgEl ? imgEl.src : null;
-      var name = ytGet('ACCOUNT_NAME') || 'YouTube Music User';
-      var email = ytGet('ACTIVE_ACCOUNT_EMAIL') || ytGet('DELEGATED_SESSION_ID') || '';
+      var name = ytGet('ACCOUNT_NAME') || ytGet('CHANNEL_TITLE') || '';
+      var email = ytGet('ACTIVE_ACCOUNT_EMAIL') || '';
       window.ReactNativeWebView.postMessage(JSON.stringify({
         type: 'YT_SESSION',
         cookie: cookie,
@@ -141,7 +144,7 @@ function GoogleOAuthCard({
 
   return (
     <BrutalButton
-      label={busy ? 'Sincronizando OAuth...' : 'Google OAuth (Sync playlists directo)'}
+      label={busy ? 'Sincronizando OAuth...' : 'Google OAuth directo'}
       onPress={() => promptAsync()}
       disabled={!request || busy}
       bgColor={theme.accentCyan}
@@ -153,18 +156,23 @@ function GoogleOAuthCard({
 export default function GoogleAuthModal() {
   const router = useRouter();
   const theme = useSettingsStore((s) => s.getTheme());
-  const { email, displayName, accounts, activeAccountId, setAuth, setAccounts, logout } =
+  const { email, displayName, avatarUrl, accounts, activeAccountId, setAuth, setAccounts, logout } =
     useAuthStore();
 
   const webViewRef = useRef<{ injectJavaScript: (js: string) => void } | null>(null);
   const [showWebLogin, setShowWebLogin] = useState(false);
+  const [showLocalFallback, setShowLocalFallback] = useState(false);
   const [webUrl, setWebUrl] = useState(YT_MUSIC_LOGIN_URL);
   const [demoEmail, setDemoEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const capturedRef = useRef(false);
 
   const prewarmLibrarySync = async () => {
-    await Promise.allSettled([strackthatApi.getPlaylists(), strackthatApi.getLikedTracks()]);
+    await Promise.allSettled([
+      strackthatApi.getPlaylists(),
+      strackthatApi.getLikedTracks(),
+      strackthatApi.getDailyMixes(),
+    ]);
   };
 
   const completeSessionFromWeb = async (payload: {
@@ -194,31 +202,43 @@ export default function GoogleAuthModal() {
       const safeEmail =
         payload.email && payload.email.includes('@')
           ? payload.email
-          : `${(payload.displayName || 'ytmusic').toLowerCase().replace(/[^a-z0-9]/g, '')}@ytmusic.strackthat.app`;
+          : `${(payload.displayName || 'cuenta').toLowerCase().replace(/[^a-z0-9]/g, '') || 'cuenta'}@ytmusic.strackthat.app`;
 
-      const auth = await strackthatApi.authWithGoogle({
+      const initialAuth = await strackthatApi.authWithGoogle({
         email: safeEmail,
-        displayName: payload.displayName || 'Usuario YouTube Music',
+        displayName: payload.displayName || undefined,
         avatarUrl: payload.avatarUrl ?? undefined,
       });
-      await setAuth(auth);
 
-      await strackthatApi.linkYtMusicCookie(fullCookie, auth.activeAccountId ?? undefined, {
-        visitorData: payload.visitorData || undefined,
-        dataSyncId: payload.dataSyncId || undefined,
-        authUser: payload.authUser || '0',
-        delegatedSessionId: payload.delegatedSessionId || undefined,
+      const linkRes = await strackthatApi.linkYtMusicCookie(
+        fullCookie,
+        initialAuth.activeAccountId ?? undefined,
+        {
+          visitorData: payload.visitorData || undefined,
+          dataSyncId: payload.dataSyncId || undefined,
+          authUser: payload.authUser || '0',
+          delegatedSessionId: payload.delegatedSessionId || undefined,
+        }
+      );
+
+      const finalAccounts = (linkRes.accounts ?? initialAuth.accounts).map((acc) =>
+        acc.accountId === (linkRes.activeAccountId ?? initialAuth.activeAccountId)
+          ? { ...acc, hasInnerTubeSession: true }
+          : acc
+      );
+
+      await setAuth({
+        sessionToken: initialAuth.sessionToken,
+        userId: initialAuth.userId,
+        email: linkRes.email || initialAuth.email,
+        displayName: linkRes.displayName || initialAuth.displayName,
+        avatarUrl: linkRes.avatarUrl ?? initialAuth.avatarUrl ?? payload.avatarUrl ?? null,
+        accounts: finalAccounts,
+        activeAccountId: linkRes.activeAccountId ?? initialAuth.activeAccountId,
       });
-      const updated = auth.accounts.map((acc) =>
-        acc.accountId === auth.activeAccountId ? { ...acc, hasInnerTubeSession: true } : acc
-      );
-      await setAccounts(auth.activeAccountId ?? null, updated);
-      await prewarmLibrarySync();
 
-      Alert.alert(
-        'Cuenta conectada',
-        `Sesión de Google y listas de YouTube Music sincronizadas como ${auth.displayName}.`
-      );
+      await prewarmLibrarySync();
+      router.back();
     } catch (err) {
       capturedRef.current = false;
       Alert.alert(
@@ -265,10 +285,7 @@ export default function GoogleAuthModal() {
       const auth = await strackthatApi.authWithGoogle({ accessToken, idToken });
       await setAuth(auth);
       await prewarmLibrarySync();
-      Alert.alert(
-        'OAuth conectado',
-        `Playlists de YouTube Music sincronizadas con Google OAuth para ${auth.displayName}.`
-      );
+      router.back();
     } catch (err) {
       Alert.alert(
         'Error de OAuth',
@@ -288,7 +305,7 @@ export default function GoogleAuthModal() {
         displayName: cleanEmail.split('@')[0],
       });
       await setAuth(auth);
-      Alert.alert('Perfil activo', `Conectado como ${auth.displayName}`);
+      router.back();
     } catch (err) {
       Alert.alert('Error', err instanceof Error ? err.message : 'Error al conectar');
     } finally {
@@ -297,6 +314,7 @@ export default function GoogleAuthModal() {
   };
 
   const handlePickAccount = async (accountId: string) => {
+    setBusy(true);
     try {
       const res = await strackthatApi.selectAccount(accountId);
       await setAccounts(res.activeAccountId, res.accounts);
@@ -304,6 +322,8 @@ export default function GoogleAuthModal() {
       router.back();
     } catch (err) {
       Alert.alert('Error', err instanceof Error ? err.message : 'No se pudo seleccionar la cuenta');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -321,13 +341,17 @@ export default function GoogleAuthModal() {
     ]);
   };
 
+  const activeAccount = accounts.find((a) => a.accountId === activeAccountId);
+  const activeAvatar = activeAccount?.avatarUrl || avatarUrl || null;
+  const activeName = activeAccount?.channelTitle || displayName || 'Cuenta conectada';
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.topBar}>
           <View>
-            <Text style={[styles.eyebrow, { color: theme.accentCyan }]}>GOOGLE OAUTH & YT MUSIC</Text>
-            <Text style={[styles.title, { color: theme.text }]}>CUENTA YOUTUBE MUSIC</Text>
+            <Text style={[styles.eyebrow, { color: theme.accentCyan }]}>CUENTAS GOOGLE</Text>
+            <Text style={[styles.title, { color: theme.text }]}>SELECCIONA TU CUENTA</Text>
           </View>
           <Pressable
             onPress={() => router.back()}
@@ -345,10 +369,20 @@ export default function GoogleAuthModal() {
               { backgroundColor: theme.surfaceAlt },
             ]}
           >
-            <ShieldCheck size={20} color={theme.accentLime} strokeWidth={2.5} />
+            {activeAvatar ? (
+              <Image source={{ uri: activeAvatar }} style={styles.bannerAvatar} />
+            ) : (
+              <View style={[styles.bannerAvatarFallback, { backgroundColor: theme.accentLime }]}>
+                <User size={20} color="#09090B" strokeWidth={2.5} />
+              </View>
+            )}
             <View style={{ flex: 1 }}>
-              <Text style={[styles.activeName, { color: theme.text }]}>{displayName}</Text>
-              <Text style={[styles.activeEmail, { color: theme.textMuted }]}>{email}</Text>
+              <Text numberOfLines={1} style={[styles.activeName, { color: theme.text }]}>
+                {activeName}
+              </Text>
+              <Text numberOfLines={1} style={[styles.activeEmail, { color: theme.textMuted }]}>
+                {activeAccount?.handle || email}
+              </Text>
             </View>
             <Pressable
               onPress={handleLogout}
@@ -360,20 +394,96 @@ export default function GoogleAuthModal() {
           </View>
         ) : null}
 
-        {/* Opción 1: Google Sign-In + Sincronización automática de Playlists (sin tokens manuales) */}
+        {/* Selector rápido de cuentas guardadas */}
+        {accounts.length > 0 ? (
+          <View style={[brutalCardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
+            <Text style={[styles.cardTitle, { color: theme.text }]}>
+              Cuentas vinculadas (1 toque)
+            </Text>
+            {accounts.map((acc) => {
+              const selected = acc.accountId === activeAccountId;
+              const pic = acc.avatarUrl || avatarUrl;
+              return (
+                <Pressable
+                  key={acc.accountId}
+                  onPress={() => handlePickAccount(acc.accountId)}
+                  disabled={busy}
+                  style={[
+                    styles.accountRow,
+                    {
+                      backgroundColor: selected ? theme.accentLime : theme.surfaceAlt,
+                      borderColor: selected ? '#09090B' : theme.borderSoft,
+                    },
+                  ]}
+                >
+                  {pic ? (
+                    <Image source={{ uri: pic }} style={styles.accountAvatar} />
+                  ) : (
+                    <View
+                      style={[
+                        styles.accountAvatarFallback,
+                        { backgroundColor: selected ? '#09090B' : theme.accentCyan },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.accountAvatarLetter,
+                          { color: selected ? theme.accentLime : '#09090B' },
+                        ]}
+                      >
+                        {(acc.channelTitle || 'C').charAt(0).toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.accountName,
+                        { color: selected ? '#0A0A0A' : theme.text },
+                      ]}
+                    >
+                      {acc.channelTitle}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.accountHandle,
+                        { color: selected ? '#1A1A1A' : theme.textMuted },
+                      ]}
+                    >
+                      {acc.handle || (acc.hasInnerTubeSession ? 'YouTube Music sincronizado' : 'Perfil Strackthat')}
+                    </Text>
+                  </View>
+                  {selected ? (
+                    <CheckCircle2 size={20} color="#0A0A0A" strokeWidth={2.5} />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {/* Selector directo de Google AccountChooser */}
         <View style={[brutalCardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
           <View style={styles.cardHead}>
             <Globe size={18} color={theme.accentLime} strokeWidth={2.5} />
             <Text style={[styles.cardTitle, { color: theme.text }]}>
-              Conectar Google & Sincronizar Playlists
+              {accounts.length > 0 ? 'Cambiar o añadir cuenta Google' : 'Elegir cuenta de Google'}
             </Text>
           </View>
           <Text style={[styles.desc, { color: theme.textMuted }]}>
-            Inicia sesión con tu cuenta de Google sin pegar tokens ni cookies: tus playlists, Mixes diarios y "Me gusta" de YouTube Music se sincronizan automáticamente.
+            Selecciona tu cuenta de Google sin escribir contraseña cada vez para sincronizar tus Me gusta, listas y recomendaciones de YouTube Music.
           </Text>
 
           <BrutalButton
-            label={busy ? 'Conectando...' : 'Iniciar sesión con Google'}
+            label={
+              busy
+                ? 'Sincronizando...'
+                : accounts.length > 0
+                  ? 'Elegir otra cuenta Google'
+                  : 'Elegir cuenta con Google'
+            }
             onPress={() => {
               capturedRef.current = false;
               setWebUrl(YT_MUSIC_LOGIN_URL);
@@ -390,7 +500,7 @@ export default function GoogleAuthModal() {
 
           {email ? (
             <BrutalButton
-              label="Cerrar sesión actual"
+              label="Cerrar sesión"
               onPress={handleLogout}
               disabled={busy}
               bgColor={theme.accentPink}
@@ -399,93 +509,47 @@ export default function GoogleAuthModal() {
           ) : null}
         </View>
 
-        {/* Opción 2: Perfil rápido local */}
-        <View style={[brutalCardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
-          <View style={styles.cardHead}>
-            <KeyRound size={18} color={theme.accentCyan} strokeWidth={2.5} />
-            <Text style={[styles.cardTitle, { color: theme.text }]}>
-              Acceso rápido con email (Nube Strackthat)
-            </Text>
-          </View>
-          <Text style={[styles.desc, { color: theme.textMuted }]}>
-            Guarda tus Swipe Matches y playlists en la nube de Strackthat sin vincular tu cuenta de Google.
+        {/* Opción secundaria discreta sin Google */}
+        <Pressable
+          onPress={() => setShowLocalFallback((v) => !v)}
+          style={[styles.secondaryToggle, { borderColor: theme.borderSoft }]}
+        >
+          <KeyRound size={14} color={theme.textMuted} strokeWidth={2.2} />
+          <Text style={[styles.secondaryToggleText, { color: theme.textMuted }]}>
+            Entrar con perfil local (sin YouTube Music)
           </Text>
-          <TextInput
-            value={demoEmail}
-            onChangeText={setDemoEmail}
-            placeholder="tu.correo@gmail.com"
-            placeholderTextColor={theme.textMuted}
-            autoCapitalize="none"
-            keyboardType="email-address"
-            style={[
-              styles.input,
-              {
-                backgroundColor: theme.surfaceAlt,
-                borderColor: theme.borderSoft,
-                color: theme.text,
-              },
-            ]}
-          />
-          <BrutalButton
-            label="Entrar con este email"
-            onPress={handleLocalLogin}
-            bgColor={theme.accentCyan}
-            disabled={busy}
-          />
-        </View>
+          <ChevronDown size={15} color={theme.textMuted} strokeWidth={2.2} />
+        </Pressable>
 
-        {/* Selector de cuenta YT Music */}
-        {accounts.length > 0 ? (
+        {showLocalFallback ? (
           <View style={[brutalCardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
-            <Text style={[styles.cardTitle, { color: theme.text }]}>
-              Canales / Cuentas disponibles
-            </Text>
-            {accounts.map((acc) => {
-              const selected = acc.accountId === activeAccountId;
-              return (
-                <Pressable
-                  key={acc.accountId}
-                  onPress={() => handlePickAccount(acc.accountId)}
-                  style={[
-                    styles.accountRow,
-                    {
-                      backgroundColor: selected ? theme.accentLime : theme.surfaceAlt,
-                      borderColor: selected ? theme.border : theme.borderSoft,
-                    },
-                  ]}
-                >
-                  <User size={20} color={selected ? '#0A0A0A' : theme.text} strokeWidth={2.5} />
-                  <View style={{ flex: 1 }}>
-                    <Text
-                      style={[
-                        styles.accountName,
-                        { color: selected ? '#0A0A0A' : theme.text },
-                      ]}
-                    >
-                      {acc.channelTitle}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.accountHandle,
-                        { color: selected ? '#1A1A1A' : theme.textMuted },
-                      ]}
-                    >
-                      {acc.hasInnerTubeSession
-                        ? 'Google / YT Music sincronizado'
-                        : acc.handle || 'Perfil Strackthat'}
-                    </Text>
-                  </View>
-                  {selected ? (
-                    <CheckCircle2 size={20} color="#0A0A0A" strokeWidth={2.5} />
-                  ) : null}
-                </Pressable>
-              );
-            })}
+            <TextInput
+              value={demoEmail}
+              onChangeText={setDemoEmail}
+              placeholder="tu.correo@gmail.com"
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.surfaceAlt,
+                  borderColor: theme.borderSoft,
+                  color: theme.text,
+                },
+              ]}
+            />
+            <BrutalButton
+              label="Usar perfil local"
+              onPress={handleLocalLogin}
+              bgColor={theme.accentCyan}
+              disabled={busy}
+            />
           </View>
         ) : null}
       </ScrollView>
 
-      {/* Modal WebView de Google / YouTube Music */}
+      {/* Modal WebView de Google AccountChooser -> YouTube Music */}
       <Modal
         visible={showWebLogin}
         animationType="slide"
@@ -493,7 +557,7 @@ export default function GoogleAuthModal() {
       >
         <SafeAreaView style={{ flex: 1, backgroundColor: '#0A0A0A' }} edges={['top', 'bottom']}>
           <View style={styles.webHeader}>
-            <Text style={styles.webTitle}>CONECTAR GOOGLE → YT MUSIC</Text>
+            <Text style={styles.webTitle}>SELECCIONAR CUENTA GOOGLE</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Pressable
                 onPress={() => {
@@ -503,7 +567,7 @@ export default function GoogleAuthModal() {
                 style={[styles.webBtn, { backgroundColor: '#C8FF00' }]}
               >
                 <RefreshCw size={15} color="#0A0A0A" strokeWidth={2.5} />
-                <Text style={styles.webBtnText}>Sincronizar</Text>
+                <Text style={styles.webBtnText}>Listo</Text>
               </Pressable>
               <Pressable
                 onPress={() => setShowWebLogin(false)}
@@ -529,8 +593,10 @@ export default function GoogleAuthModal() {
               if (nav.url.includes('music.youtube.com')) {
                 setTimeout(() => {
                   webViewRef.current?.injectJavaScript(EXTRACT_SESSION_JS);
+                }, 900);
+                setTimeout(() => {
                   tryNativeCookieCapture();
-                }, 1200);
+                }, 2200);
               }
             }}
             onMessage={handleWebMessage}
@@ -539,7 +605,7 @@ export default function GoogleAuthModal() {
               <View style={styles.webLoading}>
                 <ActivityIndicator size="large" color="#C8FF00" />
                 <Text style={{ color: '#FFFFFF', fontWeight: '800', marginTop: 10 }}>
-                  Cargando Google Login...
+                  Cargando cuentas de Google...
                 </Text>
               </View>
             )}
@@ -566,6 +632,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     padding: 12,
+  },
+  bannerAvatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 2,
+    borderColor: '#C8FF00',
+  },
+  bannerAvatarFallback: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 2,
+    borderColor: '#09090B',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   activeName: { fontSize: 15, fontWeight: '900' },
   activeEmail: { fontSize: 12, fontWeight: '600' },
@@ -602,10 +684,43 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 12,
     borderWidth: 1.5,
-    borderRadius: 4,
+    borderRadius: 6,
+  },
+  accountAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1.5,
+    borderColor: '#09090B',
+  },
+  accountAvatarFallback: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1.5,
+    borderColor: '#09090B',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  accountAvatarLetter: {
+    fontSize: 16,
+    fontWeight: '900',
   },
   accountName: { fontSize: 14, fontWeight: '900' },
   accountHandle: { fontSize: 12, fontWeight: '600' },
+  secondaryToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderRadius: 4,
+  },
+  secondaryToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   webHeader: {
     flexDirection: 'row',
     alignItems: 'center',

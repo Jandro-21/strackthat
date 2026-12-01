@@ -219,12 +219,21 @@ export async function fetchFreshVisitorData(session?: AccountSession | null): Pr
   return null;
 }
 
+function normalizeDataSyncId(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return trimmed.endsWith('||') ? trimmed.slice(0, -2) || null : trimmed;
+}
+
 function buildContext(
   client: InnerTubeClientSpec,
   session: AccountSession,
   visitorData: string | null,
   setLogin: boolean
 ) {
+  const onBehalfOfUser =
+    client.loginSupported && setLogin ? normalizeDataSyncId(session.dataSyncId) : null;
   return {
     client: {
       clientName: client.clientName,
@@ -246,9 +255,34 @@ function buildContext(
     },
     user: {
       lockedSafetyMode: false,
-      onBehalfOfUser: client.loginSupported && setLogin ? session.dataSyncId : null,
+      ...(onBehalfOfUser ? { onBehalfOfUser } : {}),
     },
   };
+}
+
+function parseCookieMap(cookie: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const part of cookie.split(';')) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) {
+      map.set(trimmed.slice(0, eq).trim(), trimmed.slice(eq + 1).trim());
+    }
+  }
+  return map;
+}
+
+async function sha1HashPair(
+  sapisid: string,
+  origin: string,
+  timestampSec: number
+): Promise<string> {
+  const data = new TextEncoder().encode(`${timestampSec} ${sapisid} ${origin}`);
+  const digest = await crypto.subtle.digest('SHA-1', data);
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `${timestampSec}_${hex}`;
 }
 
 export async function computeSapisidHash(
@@ -256,23 +290,35 @@ export async function computeSapisidHash(
   origin = ORIGIN_MUSIC,
   timestampSec = Math.floor(Date.now() / 1000)
 ): Promise<string | null> {
-  const part = cookie
-    .split(';')
-    .map((p) => p.trim())
-    .find(
-      (p) =>
-        p.startsWith('SAPISID=') ||
-        p.startsWith('__Secure-3PAPISID=') ||
-        p.startsWith('__Secure-1PAPISID=')
-    );
-  if (!part) return null;
-  const sapisid = part.slice(part.indexOf('=') + 1);
-  const data = new TextEncoder().encode(`${timestampSec} ${sapisid} ${origin}`);
-  const digest = await crypto.subtle.digest('SHA-1', data);
-  const hex = Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  return `${timestampSec}_${hex}`;
+  const map = parseCookieMap(cookie);
+  const sapisid =
+    map.get('SAPISID') || map.get('__Secure-3PAPISID') || map.get('__Secure-1PAPISID');
+  if (!sapisid) return null;
+  return sha1HashPair(sapisid, origin, timestampSec);
+}
+
+async function buildSapisidAuthorizationHeader(
+  cookie: string,
+  origin = ORIGIN_MUSIC,
+  timestampSec = Math.floor(Date.now() / 1000)
+): Promise<string | null> {
+  const map = parseCookieMap(cookie);
+  const schemes: string[] = [];
+
+  const sapisid = map.get('SAPISID') || map.get('__Secure-3PAPISID') || map.get('__Secure-1PAPISID');
+  if (sapisid) {
+    schemes.push(`SAPISIDHASH ${await sha1HashPair(sapisid, origin, timestampSec)}`);
+  }
+  const p1 = map.get('__Secure-1PAPISID');
+  if (p1) {
+    schemes.push(`SAPISID1PHASH ${await sha1HashPair(p1, origin, timestampSec)}`);
+  }
+  const p3 = map.get('__Secure-3PAPISID');
+  if (p3) {
+    schemes.push(`SAPISID3PHASH ${await sha1HashPair(p3, origin, timestampSec)}`);
+  }
+
+  return schemes.length > 0 ? schemes.join(' ') : null;
 }
 
 async function postInnerTube(
@@ -314,8 +360,8 @@ async function postInnerTube(
     if (session.delegatedSessionId) {
       headers['X-Goog-PageId'] = session.delegatedSessionId;
     }
-    const hash = await computeSapisidHash(session.cookie, origin);
-    if (hash) headers.Authorization = `SAPISIDHASH ${hash}`;
+    const authHeader = await buildSapisidAuthorizationHeader(session.cookie, origin);
+    if (authHeader) headers.Authorization = authHeader;
   }
 
   const res = await fetch(`${apiBase}/${endpoint}?prettyPrint=false`, {
@@ -595,10 +641,14 @@ async function fetchOAuthLikedVideos(accessToken: string): Promise<TrackDto[]> {
   }
 }
 
-async function rateOAuthLike(videoId: string, accessToken: string): Promise<boolean> {
+async function rateOAuthVideo(
+  videoId: string,
+  accessToken: string,
+  rating: 'like' | 'none'
+): Promise<boolean> {
   try {
     const res = await fetch(
-      `${YT_DATA_API_BASE}/videos/rate?id=${encodeURIComponent(videoId)}&rating=like`,
+      `${YT_DATA_API_BASE}/videos/rate?id=${encodeURIComponent(videoId)}&rating=${rating}`,
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -607,6 +657,46 @@ async function rateOAuthLike(videoId: string, accessToken: string): Promise<bool
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+export interface InnerTubeAccountProfile {
+  name: string | null;
+  email: string | null;
+  channelHandle: string | null;
+  avatarUrl: string | null;
+}
+
+export async function getAccountInfo(
+  inputSession?: string | AccountSession | null
+): Promise<InnerTubeAccountProfile | null> {
+  const s = sessionFromInput(inputSession);
+  if (!s.cookie) return null;
+  try {
+    const resp = await postInnerTube(
+      'account/account_menu',
+      (visitorData) => ({
+        context: buildContext(CLIENTS.WEB_REMIX, s, visitorData, true),
+        deviceTheme: 'DEVICE_THEME_SELECTED',
+        userInterfaceTheme: 'USER_INTERFACE_THEME_DARK',
+      }),
+      s,
+      CLIENTS.WEB_REMIX,
+      { setLogin: true }
+    );
+    const headers: any[] = [];
+    collectByKey(resp, 'activeAccountHeaderRenderer', headers);
+    const header = headers[0];
+    if (!header) return null;
+
+    return {
+      name: textRuns(header.accountName),
+      email: textRuns(header.email),
+      channelHandle: textRuns(header.channelHandle),
+      avatarUrl: extractThumb(header.accountPhoto) || null,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -761,7 +851,9 @@ export async function getPlaylistTracks(
         context: buildContext(CLIENTS.WEB_REMIX, s, visitorData, Boolean(s.cookie)),
         browseId: normalizedId,
       }),
-      s
+      s,
+      CLIENTS.WEB_REMIX,
+      { setLogin: Boolean(s.cookie) }
     );
     const rawItems: any[] = [];
     collectByKey(resp, 'musicResponsiveListItemRenderer', rawItems);
@@ -769,6 +861,14 @@ export async function getPlaylistTracks(
     for (const item of rawItems) {
       const parsed = parseResponsiveItem(item);
       if (parsed && !map.has(parsed.videoId)) map.set(parsed.videoId, parsed);
+    }
+    if (map.size === 0) {
+      const twoRowItems: any[] = [];
+      collectByKey(resp, 'musicTwoRowItemRenderer', twoRowItems);
+      for (const item of twoRowItems) {
+        const parsed = parseTwoRowItem(item);
+        if (parsed && !map.has(parsed.videoId)) map.set(parsed.videoId, parsed);
+      }
     }
     const items = Array.from(map.values());
     if (items.length > 0) return items;
@@ -783,14 +883,26 @@ export async function getPlaylistTracks(
 }
 
 export async function getLikedVideos(session: AccountSession): Promise<TrackDto[]> {
+  const merged = new Map<string, TrackDto>();
+
   if (session.cookie) {
-    const tracks = await getPlaylistTracks('FEmusic_liked_videos', session);
-    if (tracks.length > 0) return tracks.map((t) => ({ ...t, isLiked: true }));
+    let tracks = await getPlaylistTracks('FEmusic_liked_videos', session);
+    if (tracks.length === 0) {
+      tracks = await getPlaylistTracks('VLLM', session);
+    }
+    for (const t of tracks) {
+      if (!merged.has(t.videoId)) merged.set(t.videoId, { ...t, isLiked: true });
+    }
   }
+
   if (session.oauthAccessToken) {
-    return fetchOAuthLikedVideos(session.oauthAccessToken);
+    const oauthLiked = await fetchOAuthLikedVideos(session.oauthAccessToken);
+    for (const t of oauthLiked) {
+      if (!merged.has(t.videoId)) merged.set(t.videoId, { ...t, isLiked: true });
+    }
   }
-  return [];
+
+  return Array.from(merged.values());
 }
 
 export async function getRadioNext(
@@ -960,7 +1072,35 @@ export async function likeTrack(
     }
   }
   if (s.oauthAccessToken) {
-    return rateOAuthLike(videoId, s.oauthAccessToken);
+    return rateOAuthVideo(videoId, s.oauthAccessToken, 'like');
+  }
+  return false;
+}
+
+export async function unlikeTrack(
+  videoId: string,
+  inputSession?: string | AccountSession | null
+): Promise<boolean> {
+  const s = sessionFromInput(inputSession);
+  if (s.cookie) {
+    try {
+      await postInnerTube(
+        'like/removelike',
+        (visitorData) => ({
+          context: buildContext(CLIENTS.WEB_REMIX, s, visitorData, true),
+          target: { videoId },
+        }),
+        s,
+        CLIENTS.WEB_REMIX,
+        { setLogin: true }
+      );
+      return true;
+    } catch {
+      // fall through to OAuth
+    }
+  }
+  if (s.oauthAccessToken) {
+    return rateOAuthVideo(videoId, s.oauthAccessToken, 'none');
   }
   return false;
 }

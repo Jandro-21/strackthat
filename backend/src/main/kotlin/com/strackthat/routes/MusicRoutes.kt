@@ -49,8 +49,34 @@ fun Route.musicRoutes(
             } else {
                 emptyList()
             }
-            val merged = (localLiked + ytLiked).distinctBy { it.videoId }
+            val merged = (localLiked + ytLiked).distinctBy { it.videoId }.map { it.copy(isLiked = true) }
             call.respond(merged)
+        }
+
+        post("/like") {
+            val userId = call.optionalUserId(authService)
+            val track = call.receive<TrackDto>()
+            val effectiveUserId = if (userId == "guest-local-user") {
+                repo.upsertUser("guest@strackthat.local", "Guest", null)
+            } else userId
+            repo.recordSwipe(effectiveUserId, com.strackthat.model.SwipeDirection.LEFT, track)
+            val session = repo.getActiveSession(effectiveUserId)
+            val synced = innerTube.likeTrack(track.videoId, session)
+            call.respond(mapOf("liked" to true, "syncedToYtMusic" to synced))
+        }
+
+        post("/unlike") {
+            val userId = call.optionalUserId(authService)
+            val body = runCatching { call.receive<Map<String, String>>() }.getOrDefault(emptyMap())
+            val videoId = body["videoId"]?.trim().orEmpty()
+            if (videoId.isBlank()) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("videoId is required"))
+                return@post
+            }
+            repo.unlikeTrack(userId, videoId)
+            val session = repo.getActiveSession(userId)
+            val synced = innerTube.unlikeTrack(videoId, session)
+            call.respond(mapOf("unliked" to true, "syncedToYtMusic" to synced))
         }
 
         post("/history") {

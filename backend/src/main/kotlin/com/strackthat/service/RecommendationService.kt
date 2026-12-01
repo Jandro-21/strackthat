@@ -29,21 +29,33 @@ class RecommendationService(
 
     suspend fun getDailyMixes(userId: String): List<MixDto> = coroutineScope {
         val session = repo.getActiveSession(userId)
-        val seeds = repo.getTopSeeds(userId, limit = 3)
-        val likedIds = repo.getLikedTracks(userId).map { it.videoId }.toSet()
+        val seeds = repo.getTopSeeds(userId, limit = 5)
+        val localLiked = repo.getLikedTracks(userId)
+
+        val homeDeferred = async { innerTube.getHomeSections(session) }
+        val ytLikedDeferred = async {
+            if (!session.cookie.isNullOrBlank() || !session.oauthAccessToken.isNullOrBlank()) {
+                innerTube.getLikedVideos(session)
+            } else emptyList()
+        }
+
+        val rawHome = homeDeferred.await()
+        val ytLiked = ytLikedDeferred.await()
+        val allLiked = (localLiked + ytLiked).distinctBy { it.videoId }
+        val likedIds = allLiked.map { it.videoId }.toSet()
 
         val mixes = mutableListOf<MixDto>()
 
-        // 1. Fetch YouTube Music Home sections when available
-        val homeSections = innerTube.getHomeSections(session).take(2)
+        // 1. Real YouTube Music Home sections from the user's account cookies
+        val homeSections = rawHome.take(4)
         homeSections.forEachIndexed { idx, (title, tracks) ->
-            val enriched = tracks.take(12).map { it.copy(isLiked = it.videoId in likedIds) }
+            val enriched = tracks.take(14).map { it.copy(isLiked = it.videoId in likedIds) }
             if (enriched.isNotEmpty()) {
                 mixes.add(
                     MixDto(
                         id = "yt-home-$idx",
                         title = title,
-                        subtitle = "Desde tu feed de YouTube Music",
+                        subtitle = if (!session.cookie.isNullOrBlank()) "Sincronizado de tu cuenta YT Music" else "Tendencias YouTube Music",
                         genre = "Para ti",
                         accentColor = accentPalette[idx % accentPalette.size],
                         coverUrl = enriched.first().thumbnailUrl,
@@ -53,12 +65,44 @@ class RecommendationService(
             }
         }
 
-        // 2. Personalized Daily Mixes from user's top artists/genres + curated genre mixes
-        val queries = (seeds.mapIndexed { idx, seed ->
-            Triple("Mix Diario #${idx + 1}", "Inspirado en $seed", seed)
-        } + defaultGenres.mapIndexed { idx, (label, query) ->
-            Triple("Mix $label", "Géneros afines a tu perfil", query)
-        }).take(5)
+        // 2. Personalized radio mixes anchored on liked songs (YT Music + Strackthat)
+        val radioAnchors = pickRandomSeeds(allLiked, 3)
+        val radioMixes = radioAnchors.mapIndexed { idx, anchor ->
+            async {
+                val radio = innerTube.getRadioNext(anchor.videoId, session)
+                    .filter { it.videoId != anchor.videoId }
+                    .take(12)
+                    .map { it.copy(genre = anchor.genre ?: anchor.artist, isLiked = it.videoId in likedIds) }
+                if (radio.isEmpty()) null
+                else MixDto(
+                    id = "radio-mix-$idx",
+                    title = "Radio ${anchor.artist}",
+                    subtitle = "Basado en tu Me gusta: ${anchor.title}",
+                    genre = anchor.artist,
+                    accentColor = accentPalette[(idx + mixes.size) % accentPalette.size],
+                    coverUrl = radio.first().thumbnailUrl,
+                    tracks = radio
+                )
+            }
+        }.awaitAll().filterNotNull()
+        mixes.addAll(radioMixes)
+
+        // 3. Personalized Daily Mixes from user's favorite artists/seeds + fallback curated genres
+        val likedArtists = allLiked.map { it.artist }.filter { it.isNotBlank() && it != "YouTube Music" }.distinct().take(3)
+        val personalQueries = likedArtists.map { artist ->
+            Triple("Esenciales $artist", "Inspirado en tus artistas favoritos", "$artist top songs")
+        } + seeds.map { seed ->
+            Triple("Radar ${labelFromQuery(seed)}", "Según tu historial reciente", seed)
+        }
+
+        val remainingSlots = (6 - mixes.size).coerceAtLeast(0)
+        val queries = if (personalQueries.isNotEmpty()) {
+            personalQueries.take(remainingSlots.coerceAtLeast(2))
+        } else {
+            defaultGenres.take(remainingSlots.coerceAtLeast(3)).map { (label, query) ->
+                Triple("Mix $label", "Géneros para descubrir", query)
+            }
+        }
 
         val fetchedMixes = queries.mapIndexed { idx, (title, subtitle, query) ->
             async {
@@ -71,7 +115,7 @@ class RecommendationService(
                     title = title,
                     subtitle = subtitle,
                     genre = labelFromQuery(query),
-                    accentColor = accentPalette[(idx + homeSections.size) % accentPalette.size],
+                    accentColor = accentPalette[(idx + mixes.size) % accentPalette.size],
                     coverUrl = tracks.first().thumbnailUrl,
                     tracks = tracks
                 )
@@ -86,50 +130,85 @@ class RecommendationService(
         mixes
     }
 
-    suspend fun getSwipeDeck(userId: String, limit: Int = 15, genreFilter: String? = null): List<SwipeCandidateDto> {
+    suspend fun getSwipeDeck(userId: String, limit: Int = 15, genreFilter: String? = null): List<SwipeCandidateDto> = coroutineScope {
         val session = repo.getActiveSession(userId)
         val swipedIds = repo.getSwipedVideoIds(userId)
-        val likedTracks = repo.getLikedTracks(userId)
-        val seeds = repo.getTopSeeds(userId, limit = 3)
+        val localLiked = repo.getLikedTracks(userId)
+        val seeds = repo.getTopSeeds(userId, limit = 5)
 
-        val candidates = mutableListOf<Pair<TrackDto, String>>()
+        val ytLiked = if (genreFilter.isNullOrBlank() && (!session.cookie.isNullOrBlank() || !session.oauthAccessToken.isNullOrBlank())) {
+            innerTube.getLikedVideos(session)
+        } else emptyList()
+        val homeSections = if (genreFilter.isNullOrBlank()) innerTube.getHomeSections(session) else emptyList()
 
-        // Seed radio from user's most recent Match if no explicit genre filter
-        if (genreFilter.isNullOrBlank() && likedTracks.isNotEmpty()) {
-            val anchor = likedTracks.first()
-            val radio = innerTube.getRadioNext(anchor.videoId, session)
-            radio.forEach { t ->
-                candidates.add(t.copy(genre = anchor.genre ?: "Recomendado") to "Similar a ${anchor.title}")
+        val allLiked = (localLiked + ytLiked).distinctBy { it.videoId }
+        val likedIds = allLiked.map { it.videoId }.toSet()
+        val buckets = mutableListOf<List<Pair<TrackDto, String>>>()
+
+        if (genreFilter.isNullOrBlank()) {
+            val anchors = pickRandomSeeds(allLiked, 3)
+            val radios = anchors.map { anchor ->
+                async {
+                    innerTube.getRadioNext(anchor.videoId, session).map { t ->
+                        t.copy(genre = anchor.genre ?: anchor.artist) to "Porque te gusta ${anchor.artist}"
+                    }
+                }
+            }.awaitAll()
+            radios.filter { it.isNotEmpty() }.forEach { buckets.add(it) }
+
+            homeSections.take(3).forEach { (secTitle, secTracks) ->
+                if (secTracks.isNotEmpty()) {
+                    buckets.add(secTracks.map { t -> t.copy(genre = secTitle) to "Tu feed YT Music: $secTitle" })
+                }
             }
         }
 
+        val likedArtists = allLiked.map { it.artist }.filter { it.isNotBlank() && it != "YouTube Music" }.distinct()
         val searchQueries = buildList {
             if (!genreFilter.isNullOrBlank()) {
                 add(genreFilter)
             } else {
+                addAll(likedArtists.take(2))
                 addAll(seeds)
-                add("top songs trending music")
-                add("indie electronic pop discovery")
+                if (allLiked.isEmpty() && homeSections.isEmpty()) {
+                    add("top songs trending music")
+                    add("indie electronic pop discovery")
+                }
             }
         }.distinct().take(3)
 
-        for (q in searchQueries) {
-            val found = innerTube.searchSongs(q, session)
-            found.forEach { t ->
-                candidates.add(t.copy(genre = genreFilter ?: labelFromQuery(q)) to "Radar: ${labelFromQuery(q)}")
+        val searchBatches = searchQueries.map { q ->
+            async {
+                innerTube.searchSongs(q, session).map { t ->
+                    val reason = when {
+                        !genreFilter.isNullOrBlank() -> "Género: $genreFilter"
+                        q in likedArtists -> "Afín a $q"
+                        else -> "Radar: ${labelFromQuery(q)}"
+                    }
+                    t.copy(genre = genreFilter ?: labelFromQuery(q)) to reason
+                }
+            }
+        }.awaitAll()
+        searchBatches.filter { it.isNotEmpty() }.forEach { buckets.add(it) }
+
+        val interleaved = mutableListOf<Pair<TrackDto, String>>()
+        val maxLen = buckets.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until maxLen) {
+            for (b in buckets) {
+                if (i < b.size) interleaved.add(b[i])
             }
         }
 
-        val filtered = candidates
+        val filtered = interleaved
             .distinctBy { it.first.videoId }
-            .filter { it.first.videoId !in swipedIds }
+            .filter { it.first.videoId !in swipedIds && it.first.videoId !in likedIds }
             .take(limit)
 
         val finalPool = if (filtered.isNotEmpty()) filtered else {
             fallbackTracks().filter { it.videoId !in swipedIds }.map { it to "Selección Strackthat" }
         }
 
-        return finalPool.map { (track, reason) ->
+        finalPool.map { (track, reason) ->
             val previewStart = computeRandomPreviewStartMs(track.durationMs)
             SwipeCandidateDto(
                 track = track,
@@ -139,6 +218,17 @@ class RecommendationService(
                 reason = reason
             )
         }
+    }
+
+    private fun pickRandomSeeds(tracks: List<TrackDto>, count: Int): List<TrackDto> {
+        if (tracks.size <= count) return tracks
+        val remaining = tracks.toMutableList()
+        val picked = mutableListOf(remaining.removeAt(0))
+        while (picked.size < count && remaining.isNotEmpty()) {
+            val idx = Random.nextInt(minOf(remaining.size, 15))
+            picked.add(remaining.removeAt(idx))
+        }
+        return picked
     }
 
     /**

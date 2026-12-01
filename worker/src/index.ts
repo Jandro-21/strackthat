@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { resolveGoogleProfile, signSessionToken, verifySessionToken } from './auth';
 import {
   createYtPlaylist,
+  getAccountInfo,
   getHomeSections,
   getLikedVideos,
   getPlaylistTracks,
@@ -11,6 +12,7 @@ import {
   likeTrack,
   resolveAudioStream,
   searchSongs,
+  unlikeTrack,
 } from './innertube';
 import { D1Repository } from './repo';
 import { MixDto, SwipeCandidateDto, SwipeDirection, TrackDto, WorkerBindings } from './types';
@@ -92,6 +94,27 @@ function computeRandomPreviewStartMs(durationMs: number, previewLengthMs = 15000
   const rand = new Uint32Array(1);
   crypto.getRandomValues(rand);
   return minStart + (rand[0] % (maxStart - minStart));
+}
+
+function pickRandomSeeds(tracks: TrackDto[], count: number): TrackDto[] {
+  if (tracks.length <= count) return tracks;
+  const copy = [...tracks];
+  const picked: TrackDto[] = [copy.shift()!];
+  while (picked.length < count && copy.length > 0) {
+    const rand = new Uint32Array(1);
+    crypto.getRandomValues(rand);
+    const idx = rand[0] % Math.min(copy.length, 15);
+    picked.push(copy.splice(idx, 1)[0]);
+  }
+  return picked;
+}
+
+function mergeLikedPools(localLiked: TrackDto[], ytLiked: TrackDto[]): TrackDto[] {
+  const map = new Map<string, TrackDto>();
+  for (const t of [...localLiked, ...ytLiked]) {
+    if (!map.has(t.videoId)) map.set(t.videoId, { ...t, isLiked: true });
+  }
+  return Array.from(map.values());
 }
 
 async function resolveOptionalUser(c: any, repo: D1Repository): Promise<string> {
@@ -199,7 +222,31 @@ app.post('/api/auth/ytmusic-cookie', async (c) => {
   if (!body.cookie?.trim()) return c.json({ error: 'Cookie string cannot be empty' }, 400);
   const ok = await repo.updateInnerTubeCookie(userId, body.accountId, body.cookie.trim(), body);
   if (!ok) return c.json({ error: 'No active account found' }, 404);
-  return c.json({ linked: true });
+
+  const session = await repo.getActiveSession(userId);
+  const ytProfile = await getAccountInfo(session);
+  if (ytProfile && (ytProfile.name || ytProfile.avatarUrl || ytProfile.email || ytProfile.channelHandle)) {
+    await repo.updateUserAndAccountProfile(userId, body.accountId, {
+      displayName: ytProfile.name,
+      email: ytProfile.email,
+      avatarUrl: ytProfile.avatarUrl,
+      handle: ytProfile.channelHandle,
+    });
+  }
+
+  const [savedAccounts, profile] = await Promise.all([
+    repo.getUserAccounts(userId),
+    repo.getUserProfile(userId),
+  ]);
+
+  return c.json({
+    linked: true,
+    email: profile?.email ?? undefined,
+    displayName: profile?.displayName ?? undefined,
+    avatarUrl: profile?.avatarUrl ?? null,
+    accounts: savedAccounts.accounts,
+    activeAccountId: savedAccounts.activeAccountId,
+  });
 });
 
 // --- Music Routes ---
@@ -221,22 +268,30 @@ app.get('/api/music/search', async (c) => {
 app.get('/api/music/mixes', async (c) => {
   const repo = new D1Repository(c.env.DB);
   const userId = await resolveOptionalUser(c, repo);
-  const [session, seeds, liked] = await Promise.all([
+  const [session, seeds, localLiked] = await Promise.all([
     repo.getActiveSession(userId),
-    repo.getTopSeeds(userId, 3),
+    repo.getTopSeeds(userId, 5),
     repo.getLikedTracks(userId),
   ]);
-  const likedIds = new Set(liked.map((t) => t.videoId));
+
+  const [rawHomeSections, ytLiked] = await Promise.all([
+    getHomeSections(session),
+    session.cookie || session.oauthAccessToken ? getLikedVideos(session) : Promise.resolve([]),
+  ]);
+
+  const allLiked = mergeLikedPools(localLiked, ytLiked);
+  const likedIds = new Set(allLiked.map((t) => t.videoId));
   const mixes: MixDto[] = [];
 
-  const homeSections = (await getHomeSections(session)).slice(0, 2);
+  // 1. Real YouTube Music Home sections from the user's account cookies
+  const homeSections = rawHomeSections.slice(0, 4);
   homeSections.forEach((sec, idx) => {
-    const enriched = sec.tracks.slice(0, 12).map((t) => ({ ...t, isLiked: likedIds.has(t.videoId) }));
+    const enriched = sec.tracks.slice(0, 14).map((t) => ({ ...t, isLiked: likedIds.has(t.videoId) }));
     if (enriched.length > 0) {
       mixes.push({
         id: `yt-home-${idx}`,
         title: sec.title,
-        subtitle: 'Desde tu feed de YouTube Music',
+        subtitle: session.cookie ? 'Sincronizado de tu cuenta YT Music' : 'Tendencias YouTube Music',
         genre: 'Para ti',
         accentColor: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
         coverUrl: enriched[0].thumbnailUrl,
@@ -245,31 +300,79 @@ app.get('/api/music/mixes', async (c) => {
     }
   });
 
-  const queries = [
+  // 2. Personalized radio mixes anchored on the user's real liked tracks (YT Music + Strackthat)
+  const seedTracks = pickRandomSeeds(allLiked, 3);
+  const radioMixes = await Promise.all(
+    seedTracks.map(async (anchor, idx) => {
+      const radio = (await getRadioNext(anchor.videoId, session))
+        .filter((t) => t.videoId !== anchor.videoId)
+        .slice(0, 12)
+        .map((t) => ({
+          ...t,
+          genre: anchor.genre ?? anchor.artist,
+          isLiked: likedIds.has(t.videoId),
+        }));
+      if (radio.length === 0) return null;
+      return {
+        id: `radio-mix-${idx}`,
+        title: `Radio ${anchor.artist}`,
+        subtitle: `Basado en tu Me gusta: ${anchor.title}`,
+        genre: anchor.artist,
+        accentColor: ACCENT_PALETTE[(idx + mixes.length) % ACCENT_PALETTE.length],
+        coverUrl: radio[0].thumbnailUrl,
+        tracks: radio,
+      } satisfies MixDto;
+    })
+  );
+  for (const rm of radioMixes) {
+    if (rm) mixes.push(rm);
+  }
+
+  // 3. Artist/history search mixes, falling back to curated genres only if needed
+  const likedArtists = Array.from(
+    new Set(allLiked.map((t) => t.artist).filter((a) => a && a !== 'YouTube Music'))
+  ).slice(0, 3);
+  const personalQueries = [
+    ...likedArtists.map((artist, idx) => ({
+      title: `Esenciales ${artist}`,
+      subtitle: 'Inspirado en tus artistas favoritos',
+      query: `${artist} top songs`,
+      label: artist,
+      idx,
+    })),
     ...seeds.map((seed, idx) => ({
-      title: `Mix Diario #${idx + 1}`,
-      subtitle: `Inspirado en ${seed}`,
+      title: `Radar ${labelFromQuery(seed)}`,
+      subtitle: `Según tu historial reciente`,
       query: seed,
+      label: labelFromQuery(seed),
+      idx: idx + 10,
     })),
-    ...DEFAULT_GENRES.map(([label, query]) => ({
-      title: `Mix ${label}`,
-      subtitle: 'Géneros afines a tu perfil',
-      query,
-    })),
-  ].slice(0, 5);
+  ];
+
+  const remainingSlots = Math.max(0, 6 - mixes.length);
+  const searchCandidates =
+    personalQueries.length > 0
+      ? personalQueries.slice(0, Math.max(remainingSlots, 2))
+      : DEFAULT_GENRES.slice(0, Math.max(remainingSlots, 3)).map(([label, query], idx) => ({
+          title: `Mix ${label}`,
+          subtitle: 'Géneros para descubrir',
+          query,
+          label,
+          idx,
+        }));
 
   const generated = await Promise.all(
-    queries.map(async (q, idx) => {
+    searchCandidates.map(async (q, idx) => {
       const tracks = (await searchSongs(q.query, session))
         .slice(0, 10)
-        .map((t) => ({ ...t, genre: labelFromQuery(q.query), isLiked: likedIds.has(t.videoId) }));
+        .map((t) => ({ ...t, genre: q.label, isLiked: likedIds.has(t.videoId) }));
       if (tracks.length === 0) return null;
       return {
         id: `daily-mix-${idx}`,
         title: q.title,
         subtitle: q.subtitle,
-        genre: labelFromQuery(q.query),
-        accentColor: ACCENT_PALETTE[(idx + homeSections.length) % ACCENT_PALETTE.length],
+        genre: q.label,
+        accentColor: ACCENT_PALETTE[(idx + mixes.length) % ACCENT_PALETTE.length],
         coverUrl: tracks[0].thumbnailUrl,
         tracks,
       } satisfies MixDto;
@@ -304,11 +407,39 @@ app.get('/api/music/liked', async (c) => {
     repo.getActiveSession(userId),
   ]);
   const ytLiked = session.cookie || session.oauthAccessToken ? await getLikedVideos(session) : [];
-  const merged = new Map<string, TrackDto>();
-  for (const t of [...localLiked, ...ytLiked]) {
-    if (!merged.has(t.videoId)) merged.set(t.videoId, { ...t, isLiked: true });
-  }
-  return c.json(Array.from(merged.values()));
+  return c.json(mergeLikedPools(localLiked, ytLiked));
+});
+
+app.post('/api/music/like', async (c) => {
+  const repo = new D1Repository(c.env.DB);
+  const userId = await resolveOptionalUser(c, repo);
+  const body = (await c.req.json().catch(() => ({}))) as { videoId?: string; track?: TrackDto };
+  const videoId = body.videoId || body.track?.videoId;
+  if (!videoId) return c.json({ error: 'videoId is required' }, 400);
+
+  const track: TrackDto = body.track ?? {
+    videoId,
+    title: `Track ${videoId}`,
+    artist: 'YouTube Music',
+    durationMs: 180000,
+    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+  };
+  await repo.recordSwipe(userId, 'LEFT', track);
+  const session = await repo.getActiveSession(userId);
+  const syncedToYtMusic = await likeTrack(videoId, session);
+  return c.json({ liked: true, syncedToYtMusic });
+});
+
+app.post('/api/music/unlike', async (c) => {
+  const repo = new D1Repository(c.env.DB);
+  const userId = await resolveOptionalUser(c, repo);
+  const body = (await c.req.json().catch(() => ({}))) as { videoId?: string };
+  if (!body.videoId) return c.json({ error: 'videoId is required' }, 400);
+
+  await repo.unlikeTrack(userId, body.videoId);
+  const session = await repo.getActiveSession(userId);
+  const syncedToYtMusic = await unlikeTrack(body.videoId, session);
+  return c.json({ unliked: true, syncedToYtMusic });
 });
 
 app.post('/api/music/history', async (c) => {
@@ -379,48 +510,101 @@ app.get('/api/swipe/deck', async (c) => {
   const limit = Math.min(30, Math.max(1, Number(c.req.query('limit') ?? 15)));
   const genre = c.req.query('genre');
 
-  const [session, swipedIds, likedTracks, seeds] = await Promise.all([
+  const [session, swipedIds, localLiked, seeds] = await Promise.all([
     repo.getActiveSession(userId),
     repo.getSwipedVideoIds(userId),
     repo.getLikedTracks(userId),
-    repo.getTopSeeds(userId, 3),
+    repo.getTopSeeds(userId, 5),
   ]);
 
-  const pool: Array<{ track: TrackDto; reason: string }> = [];
+  const [ytLiked, homeSections] = await Promise.all([
+    !genre && (session.cookie || session.oauthAccessToken)
+      ? getLikedVideos(session)
+      : Promise.resolve([]),
+    !genre ? getHomeSections(session) : Promise.resolve([]),
+  ]);
 
-  if (!genre && likedTracks.length > 0) {
-    const anchor = likedTracks[0];
-    const radio = await getRadioNext(anchor.videoId, session);
-    for (const t of radio) {
-      pool.push({
-        track: { ...t, genre: anchor.genre ?? 'Recomendado' },
-        reason: `Similar a ${anchor.title}`,
-      });
+  const allLiked = mergeLikedPools(localLiked, ytLiked);
+  const likedIds = new Set(allLiked.map((t) => t.videoId));
+  const buckets: Array<Array<{ track: TrackDto; reason: string }>> = [];
+
+  if (!genre) {
+    // 1. Personalized radios anchored on multiple liked songs (YT Music + Strackthat)
+    const anchors = pickRandomSeeds(allLiked, 3);
+    const radios = await Promise.all(anchors.map((a) => getRadioNext(a.videoId, session)));
+    radios.forEach((tracks, idx) => {
+      const anchor = anchors[idx];
+      if (tracks.length > 0) {
+        buckets.push(
+          tracks.map((t) => ({
+            track: { ...t, genre: anchor.genre ?? anchor.artist },
+            reason: `Porque te gusta ${anchor.artist}`,
+          }))
+        );
+      }
+    });
+
+    // 2. Account's personalized YouTube Music Home sections
+    for (const sec of homeSections.slice(0, 3)) {
+      if (sec.tracks.length > 0) {
+        buckets.push(
+          sec.tracks.map((t) => ({
+            track: { ...t, genre: sec.title },
+            reason: `Tu feed YT Music: ${sec.title}`,
+          }))
+        );
+      }
     }
   }
 
+  // 3. Targeted artist/seed searches (and fallback discovery only when account has sparse data)
+  const likedArtists = Array.from(
+    new Set(allLiked.map((t) => t.artist).filter((a) => a && a !== 'YouTube Music'))
+  );
   const queries = genre
     ? [genre]
-    : Array.from(new Set([...seeds, 'top songs trending music', 'indie electronic pop discovery'])).slice(
-        0,
-        3
-      );
+    : Array.from(
+        new Set([
+          ...likedArtists.slice(0, 2),
+          ...seeds,
+          ...(allLiked.length === 0 && homeSections.length === 0
+            ? ['top songs trending music', 'indie electronic pop discovery']
+            : []),
+        ])
+      ).slice(0, 3);
 
   const searchBatches = await Promise.all(queries.map((q) => searchSongs(q, session)));
   searchBatches.forEach((tracks, idx) => {
     const q = queries[idx];
-    for (const t of tracks) {
-      pool.push({
-        track: { ...t, genre: genre || labelFromQuery(q) },
-        reason: `Radar: ${labelFromQuery(q)}`,
-      });
+    if (tracks.length > 0) {
+      buckets.push(
+        tracks.map((t) => ({
+          track: { ...t, genre: genre || labelFromQuery(q) },
+          reason: genre
+            ? `Género: ${genre}`
+            : likedArtists.includes(q)
+              ? `Afín a ${q}`
+              : `Radar: ${labelFromQuery(q)}`,
+        }))
+      );
     }
   });
+
+  // Interleave candidates across radios, home feed, and searches for variety
+  const pool: Array<{ track: TrackDto; reason: string }> = [];
+  const maxLen = buckets.reduce((acc, b) => Math.max(acc, b.length), 0);
+  for (let i = 0; i < maxLen; i++) {
+    for (const b of buckets) {
+      if (i < b.length) pool.push(b[i]);
+    }
+  }
 
   const seen = new Set<string>();
   const filtered = pool
     .filter(({ track }) => {
-      if (seen.has(track.videoId) || swipedIds.has(track.videoId)) return false;
+      if (seen.has(track.videoId) || swipedIds.has(track.videoId) || likedIds.has(track.videoId)) {
+        return false;
+      }
       seen.add(track.videoId);
       return true;
     })
@@ -503,13 +687,18 @@ app.get('/api/playlists/:playlistId/tracks', async (c) => {
   const playlistId = c.req.param('playlistId');
   const repo = new D1Repository(c.env.DB);
   const userId = await resolveOptionalUser(c, repo);
-  const local = await repo.getPlaylistById(userId, playlistId);
+  const [local, liked, session] = await Promise.all([
+    repo.getPlaylistById(userId, playlistId),
+    repo.getLikedTracks(userId),
+    repo.getActiveSession(userId),
+  ]);
+  const likedIds = new Set(liked.map((t) => t.videoId));
   if (local && local.tracks.length > 0) {
-    return c.json(local.tracks);
+    return c.json(local.tracks.map((t) => ({ ...t, isLiked: likedIds.has(t.videoId) })));
   }
-  const session = await repo.getActiveSession(userId);
   const browseId = playlistId.replace(/^yt-/, '');
-  return c.json(await getPlaylistTracks(browseId, session));
+  const tracks = await getPlaylistTracks(browseId, session);
+  return c.json(tracks.map((t) => ({ ...t, isLiked: likedIds.has(t.videoId) })));
 });
 
 app.post('/api/playlists/:playlistId/export', async (c) => {

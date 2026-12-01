@@ -323,6 +323,19 @@ class MusicRepository {
             .toSet()
     }
 
+    fun unlikeTrack(userId: String, videoId: String) = transaction {
+        LikedTracksTable.deleteWhere {
+            (LikedTracksTable.userId eq userId) and (LikedTracksTable.videoId eq videoId)
+        }
+        SwipeHistoryTable.update({
+            (SwipeHistoryTable.userId eq userId) and
+                (SwipeHistoryTable.videoId eq videoId) and
+                (SwipeHistoryTable.direction eq SwipeDirection.LEFT.name)
+        }) {
+            it[direction] = SwipeDirection.RIGHT.name
+        }
+    }
+
     fun getLikedTracks(userId: String): List<TrackDto> = transaction {
         LikedTracksTable.selectAll()
             .where { LikedTracksTable.userId eq userId }

@@ -27,7 +27,7 @@ export default function HomeMixesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const theme = useSettingsStore((s) => s.getTheme());
-  const { displayName, activeAccountId, accounts } = useAuthStore();
+  const { displayName, avatarUrl, sessionToken, activeAccountId, accounts } = useAuthStore();
   const { currentTrack, playTrack } = usePlayerStore();
 
   const [mixes, setMixes] = useState<Mix[]>([]);
@@ -54,21 +54,42 @@ export default function HomeMixesScreen() {
 
   useEffect(() => {
     loadMixes();
-  }, [loadMixes]);
+  }, [loadMixes, sessionToken, activeAccountId]);
 
   const activeMix = mixes.find((m) => m.id === selectedMixId) ?? mixes[0] ?? null;
   const activeAccount = accounts.find((a) => a.accountId === activeAccountId);
+  const activeAvatar = activeAccount?.avatarUrl || avatarUrl || null;
+  const activeLabel =
+    activeAccount?.channelTitle ||
+    (displayName && displayName !== 'Usuario YouTube Music' ? displayName : null) ||
+    'Conectar';
 
   const handleToggleLike = async (track: Track) => {
-    await strackthatApi.sendSwipeAction(track.videoId, 'LEFT', track).catch(() => undefined);
+    const nextLiked = !track.isLiked;
     setMixes((prev) =>
       prev.map((mix) => ({
         ...mix,
         tracks: mix.tracks.map((t) =>
-          t.videoId === track.videoId ? { ...t, isLiked: true } : t
+          t.videoId === track.videoId ? { ...t, isLiked: nextLiked } : t
         ),
       }))
     );
+    try {
+      if (nextLiked) {
+        await strackthatApi.likeTrack(track);
+      } else {
+        await strackthatApi.unlikeTrack(track.videoId);
+      }
+    } catch {
+      setMixes((prev) =>
+        prev.map((mix) => ({
+          ...mix,
+          tracks: mix.tracks.map((t) =>
+            t.videoId === track.videoId ? { ...t, isLiked: !nextLiked } : t
+          ),
+        }))
+      );
+    }
   };
 
   return (
@@ -114,9 +135,13 @@ export default function HomeMixesScreen() {
               { backgroundColor: theme.surface },
             ]}
           >
-            <UserCheck size={15} color={theme.accentCyan} strokeWidth={2.5} />
+            {activeAvatar ? (
+              <Image source={{ uri: activeAvatar }} style={styles.accountAvatar} />
+            ) : (
+              <UserCheck size={15} color={theme.accentCyan} strokeWidth={2.5} />
+            )}
             <Text numberOfLines={1} style={[styles.accountChipText, { color: theme.text }]}>
-              {activeAccount?.channelTitle || displayName || 'Conectar'}
+              {activeLabel}
             </Text>
           </Pressable>
         </View>
@@ -287,8 +312,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 10,
-    paddingVertical: 8,
-    maxWidth: 138,
+    paddingVertical: 7,
+    maxWidth: 146,
+  },
+  accountAvatar: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    borderColor: '#00E5FF',
   },
   accountChipText: { fontSize: 12, fontWeight: '800' },
   swipeBanner: {

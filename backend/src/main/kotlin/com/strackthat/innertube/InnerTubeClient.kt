@@ -221,29 +221,36 @@ class InnerTubeClient {
     }
 
     suspend fun getLikedVideos(session: AccountSession): List<TrackDto> {
+        val merged = linkedMapOf<String, TrackDto>()
         if (!session.cookie.isNullOrBlank()) {
             val ytLiked = runCatching {
                 withTubeSession(session) { tube ->
-                    val resp = tube.browse(
-                        client = YouTubeClient.WEB_REMIX,
-                        browseId = "FEmusic_liked_videos",
-                        setLogin = true
-                    )
-                    if (!resp.status.isSuccess()) return@withTubeSession emptyList()
-                    val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
-                    InnerTubeParser.parsePlaylistTracks(obj).map { it.copy(isLiked = true) }
+                    var tracks = emptyList<TrackDto>()
+                    for (browseId in listOf("FEmusic_liked_videos", "VLLM")) {
+                        val resp = tube.browse(
+                            client = YouTubeClient.WEB_REMIX,
+                            browseId = browseId,
+                            setLogin = true
+                        )
+                        if (resp.status.isSuccess()) {
+                            val obj = json.parseToJsonElement(resp.bodyAsText()).jsonObject
+                            tracks = InnerTubeParser.parsePlaylistTracks(obj).map { it.copy(isLiked = true) }
+                            if (tracks.isNotEmpty()) break
+                        }
+                    }
+                    tracks
                 }
             }.onFailure {
                 logger.warn("InnerTube getLikedVideos failed: ${it.message}")
             }.getOrDefault(emptyList())
-            if (ytLiked.isNotEmpty()) return ytLiked
+            ytLiked.forEach { merged.putIfAbsent(it.videoId, it) }
         }
 
         val token = session.oauthAccessToken
         if (!token.isNullOrBlank()) {
-            return fetchOAuthLikedVideos(token)
+            fetchOAuthLikedVideos(token).forEach { merged.putIfAbsent(it.videoId, it) }
         }
-        return emptyList()
+        return merged.values.toList()
     }
 
     suspend fun resolveAudioStream(videoId: String, session: AccountSession? = null): ResolvedStream? {
@@ -309,7 +316,26 @@ class InnerTubeClient {
         }
         val token = session?.oauthAccessToken
         if (!token.isNullOrBlank()) {
-            return rateOAuthLike(videoId, token)
+            return rateOAuthVideo(videoId, token, "like")
+        }
+        return false
+    }
+
+    suspend fun unlikeTrack(videoId: String, session: AccountSession?): Boolean {
+        if (!session?.cookie.isNullOrBlank()) {
+            val ok = runCatching {
+                withTubeSession(session) { tube ->
+                    val resp = tube.unlikeVideo(YouTubeClient.WEB_REMIX, videoId)
+                    resp.status.isSuccess()
+                }
+            }.onFailure {
+                logger.warn("InnerTube unlikeTrack failed for '$videoId': ${it.message}")
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        val token = session?.oauthAccessToken
+        if (!token.isNullOrBlank()) {
+            return rateOAuthVideo(videoId, token, "none")
         }
         return false
     }
@@ -453,10 +479,10 @@ class InnerTubeClient {
         }
     }.getOrDefault(emptyList())
 
-    private suspend fun rateOAuthLike(videoId: String, accessToken: String): Boolean = runCatching {
+    private suspend fun rateOAuthVideo(videoId: String, accessToken: String, rating: String): Boolean = runCatching {
         val resp = httpClient.post("https://www.googleapis.com/youtube/v3/videos/rate") {
             parameter("id", videoId)
-            parameter("rating", "like")
+            parameter("rating", rating)
             header(HttpHeaders.Authorization, "Bearer $accessToken")
         }
         resp.status.isSuccess()

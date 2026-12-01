@@ -41,10 +41,21 @@ export default function SearchScreen() {
   };
 
   const handleLike = async (track: Track) => {
-    await strackthatApi.sendSwipeAction(track.videoId, 'LEFT', track).catch(() => undefined);
+    const nextLiked = !track.isLiked;
     setResults((prev) =>
-      prev.map((t) => (t.videoId === track.videoId ? { ...t, isLiked: true } : t))
+      prev.map((t) => (t.videoId === track.videoId ? { ...t, isLiked: nextLiked } : t))
     );
+    try {
+      if (nextLiked) {
+        await strackthatApi.likeTrack(track);
+      } else {
+        await strackthatApi.unlikeTrack(track.videoId);
+      }
+    } catch {
+      setResults((prev) =>
+        prev.map((t) => (t.videoId === track.videoId ? { ...t, isLiked: !nextLiked } : t))
+      );
+    }
   };
 
   return (

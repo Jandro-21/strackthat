@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Check, LogOut, Palette, Server, UserCheck } from 'lucide-react-native';
@@ -20,11 +20,13 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { themeId, apiUrl, setThemeId, setApiUrl } = useSettingsStore();
   const theme = STRACK_THEMES[themeId];
-  const { email, displayName, accounts, activeAccountId, logout } = useAuthStore();
+  const { email, displayName, avatarUrl, accounts, activeAccountId, logout } = useAuthStore();
 
   const [draftApiUrl, setDraftApiUrl] = useState(apiUrl);
 
   const activeAccount = accounts.find((a) => a.accountId === activeAccountId);
+  const activeAvatar = activeAccount?.avatarUrl || avatarUrl || null;
+  const activeName = activeAccount?.channelTitle || displayName || 'Cuenta conectada';
 
   const handleSaveUrl = async () => {
     await setApiUrl(draftApiUrl);
@@ -104,11 +106,20 @@ export default function SettingsScreen() {
             <Text style={[styles.sectionTitle, { color: theme.text }]}>CUENTA GOOGLE & YT MUSIC</Text>
           </View>
 
-          <Text style={[styles.infoText, { color: theme.textMuted }]}>
-            {email
-              ? `Conectado: ${displayName} (${email})\nCanal YT Music: ${activeAccount?.channelTitle ?? 'Principal'}`
-              : 'No hay cuenta Google conectada todavía.'}
-          </Text>
+          {email ? (
+            <View style={styles.accountSummary}>
+              {activeAvatar ? (
+                <Image source={{ uri: activeAvatar }} style={styles.accountAvatar} />
+              ) : null}
+              <Text style={[styles.infoText, { color: theme.textMuted, flex: 1 }]}>
+                {`Conectado: ${activeName}\n${activeAccount?.handle || email}`}
+              </Text>
+            </View>
+          ) : (
+            <Text style={[styles.infoText, { color: theme.textMuted }]}>
+              No hay cuenta Google conectada todavía.
+            </Text>
+          )}
 
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <BrutalButton
@@ -184,6 +195,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   themeLabel: { fontSize: 11, fontWeight: '900', textTransform: 'uppercase' },
+  accountSummary: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  accountAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1.5,
+    borderColor: '#00E5FF',
+  },
   infoText: { fontSize: 12, fontWeight: '600', lineHeight: 18 },
   input: {
     borderWidth: 1.5,

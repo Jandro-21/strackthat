@@ -159,6 +159,16 @@ export default function LibraryScreen() {
                 track={{ ...item, isLiked: true }}
                 isActive={currentTrack?.videoId === item.videoId}
                 onPress={() => playTrack(item, liked)}
+                onLikePress={async () => {
+                  const snapshot = liked;
+                  setLiked((prev) => prev.filter((t) => t.videoId !== item.videoId));
+                  try {
+                    await strackthatApi.unlikeTrack(item.videoId);
+                  } catch {
+                    setLiked(snapshot);
+                    Alert.alert('Error', 'No se pudo quitar de Me gusta.');
+                  }
+                }}
               />
             )}
           />
@@ -202,24 +212,20 @@ export default function LibraryScreen() {
                 ]}
               >
                 <Pressable
-                  onPress={async () => {
-                    try {
-                      const tracks =
-                        item.tracks.length > 0
-                          ? item.tracks
-                          : await strackthatApi.getPlaylistTracks(item.id);
-                      if (tracks.length > 0) {
-                        playTrack(tracks[0], tracks);
-                      } else {
-                        Alert.alert('Playlist vacía', 'No se encontraron pistas en esta playlist.');
-                      }
-                    } catch (err) {
-                      Alert.alert(
-                        'Error al cargar playlist',
-                        err instanceof Error ? err.message : 'Inténtalo de nuevo'
-                      );
-                    }
-                  }}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/playlist',
+                      params: {
+                        id: item.id,
+                        title: item.title,
+                        description: item.description,
+                        source: item.source,
+                        ytPlaylistId: item.ytPlaylistId || '',
+                        coverUrl: item.coverUrl || '',
+                        trackCount: String(item.trackCount),
+                      },
+                    })
+                  }
                 >
                   <View style={styles.playlistHead}>
                     <Text style={[styles.playlistTitle, { color: theme.text }]}>{item.title}</Text>

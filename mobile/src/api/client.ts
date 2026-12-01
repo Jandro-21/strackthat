@@ -75,7 +75,14 @@ export const strackthatApi = {
       authUser?: string;
       delegatedSessionId?: string;
     }
-  ): Promise<{ linked: boolean }> {
+  ): Promise<{
+    linked: boolean;
+    email?: string;
+    displayName?: string;
+    avatarUrl?: string | null;
+    accounts?: MusicAccountOption[];
+    activeAccountId?: string | null;
+  }> {
     return request('/api/auth/ytmusic-cookie', {
       method: 'POST',
       body: JSON.stringify({ cookie, accountId, ...sessionMeta }),
@@ -92,6 +99,20 @@ export const strackthatApi = {
 
   getLikedTracks(): Promise<Track[]> {
     return request<Track[]>('/api/music/liked');
+  },
+
+  likeTrack(track: Track): Promise<{ liked: boolean; syncedToYtMusic: boolean }> {
+    return request('/api/music/like', {
+      method: 'POST',
+      body: JSON.stringify({ videoId: track.videoId, track }),
+    });
+  },
+
+  unlikeTrack(videoId: string): Promise<{ unliked: boolean; syncedToYtMusic: boolean }> {
+    return request('/api/music/unlike', {
+      method: 'POST',
+      body: JSON.stringify({ videoId }),
+    });
   },
 
   recordPlay(track: Track): Promise<{ recorded: boolean }> {

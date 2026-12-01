@@ -19,6 +19,7 @@ import {
   RotateCw,
   SkipBack,
   SkipForward,
+  Shuffle,
 } from 'lucide-react-native';
 import { strackthatApi } from '../src/api/client';
 import { usePlayerStore } from '../src/store/usePlayerStore';
@@ -39,11 +40,14 @@ export default function FullPlayerModal() {
     currentTrack,
     isPlaying,
     isBuffering,
+    shuffle,
     positionSec,
     durationSec,
     playbackError,
     playTrack,
     togglePlayPause,
+    toggleShuffle,
+    updateCurrentTrackLike,
     playNext,
     playPrevious,
     seekTo,
@@ -78,14 +82,34 @@ export default function FullPlayerModal() {
             <Text style={styles.badgeText}>STRACKTHAT • SEGUNDO PLANO</Text>
           </View>
           <Pressable
-            onPress={() =>
-              strackthatApi
-                .sendSwipeAction(currentTrack.videoId, 'LEFT', currentTrack)
-                .catch(() => undefined)
-            }
-            style={[brutalCardStyle(theme), styles.iconBtn, { backgroundColor: theme.accentPink, borderColor: '#09090B' }]}
+            onPress={async () => {
+              const nextLiked = !currentTrack.isLiked;
+              updateCurrentTrackLike(nextLiked);
+              try {
+                if (nextLiked) {
+                  await strackthatApi.likeTrack(currentTrack);
+                } else {
+                  await strackthatApi.unlikeTrack(currentTrack.videoId);
+                }
+              } catch {
+                updateCurrentTrackLike(!nextLiked);
+              }
+            }}
+            style={[
+              brutalCardStyle(theme),
+              styles.iconBtn,
+              {
+                backgroundColor: currentTrack.isLiked ? theme.accentPink : theme.surface,
+                borderColor: currentTrack.isLiked ? '#09090B' : theme.border,
+              },
+            ]}
           >
-            <Heart size={19} color="#09090B" strokeWidth={2.5} />
+            <Heart
+              size={19}
+              color={currentTrack.isLiked ? '#09090B' : theme.accentPink}
+              fill={currentTrack.isLiked ? '#09090B' : 'transparent'}
+              strokeWidth={2.5}
+            />
           </Pressable>
         </View>
 
@@ -132,10 +156,24 @@ export default function FullPlayerModal() {
 
         <View style={styles.controls}>
           <Pressable
+            onPress={toggleShuffle}
+            style={[
+              brutalCardStyle(theme),
+              styles.smallCtrl,
+              {
+                backgroundColor: shuffle ? theme.accentYellow : theme.surface,
+                borderColor: shuffle ? '#09090B' : theme.border,
+              },
+            ]}
+          >
+            <Shuffle size={18} color={shuffle ? '#09090B' : theme.text} strokeWidth={2.5} />
+          </Pressable>
+
+          <Pressable
             onPress={() => seekTo(positionSec - 10)}
             style={[brutalCardStyle(theme), styles.smallCtrl, { backgroundColor: theme.surface }]}
           >
-            <RotateCcw size={19} color={theme.text} strokeWidth={2.5} />
+            <RotateCcw size={18} color={theme.text} strokeWidth={2.5} />
           </Pressable>
 
           <Pressable

@@ -196,6 +196,86 @@ export class D1Repository {
     return (res.meta.changes ?? 0) > 0;
   }
 
+  async updateUserAndAccountProfile(
+    userId: string,
+    accountId: string | undefined,
+    profile: {
+      displayName?: string | null;
+      email?: string | null;
+      avatarUrl?: string | null;
+      handle?: string | null;
+    }
+  ): Promise<void> {
+    const cleanName = profile.displayName?.trim() || null;
+    const cleanAvatar = profile.avatarUrl?.trim() || null;
+    const cleanHandle = profile.handle?.trim() || null;
+    const cleanEmail = profile.email?.trim() || null;
+
+    const currentUser = await this.db
+      .prepare('SELECT email, display_name, avatar_url FROM users WHERE id = ?')
+      .bind(userId)
+      .first<{ email: string; display_name: string; avatar_url: string | null }>();
+
+    if (currentUser) {
+      const nextName = cleanName || currentUser.display_name;
+      const nextAvatar = cleanAvatar || currentUser.avatar_url;
+      let nextEmail = currentUser.email;
+      if (
+        cleanEmail &&
+        cleanEmail.includes('@') &&
+        currentUser.email.endsWith('@ytmusic.strackthat.app')
+      ) {
+        const collision = await this.db
+          .prepare('SELECT id FROM users WHERE email = ? AND id != ?')
+          .bind(cleanEmail, userId)
+          .first();
+        if (!collision) nextEmail = cleanEmail;
+      }
+
+      await this.db
+        .prepare('UPDATE users SET email = ?, display_name = ?, avatar_url = ? WHERE id = ?')
+        .bind(nextEmail, nextName, nextAvatar, userId)
+        .run();
+    }
+
+    let targetId = accountId;
+    if (!targetId) {
+      const userRow = await this.db
+        .prepare('SELECT active_account_id FROM users WHERE id = ?')
+        .bind(userId)
+        .first<{ active_account_id: string | null }>();
+      targetId = userRow?.active_account_id ?? undefined;
+    }
+
+    if (targetId && (cleanName || cleanAvatar || cleanHandle)) {
+      await this.db
+        .prepare(
+          `UPDATE music_accounts
+           SET channel_title = COALESCE(?, channel_title),
+               handle = COALESCE(?, handle),
+               avatar_url = COALESCE(?, avatar_url)
+           WHERE id = ? AND user_id = ?`
+        )
+        .bind(cleanName, cleanHandle, cleanAvatar, targetId, userId)
+        .run();
+    }
+  }
+
+  async getUserProfile(
+    userId: string
+  ): Promise<{ email: string; displayName: string; avatarUrl: string | null } | null> {
+    const row = await this.db
+      .prepare('SELECT email, display_name, avatar_url FROM users WHERE id = ?')
+      .bind(userId)
+      .first<{ email: string; display_name: string; avatar_url: string | null }>();
+    if (!row) return null;
+    return {
+      email: row.email,
+      displayName: row.display_name,
+      avatarUrl: row.avatar_url,
+    };
+  }
+
   async getActiveSession(userId: string): Promise<AccountSession> {
     const row = await this.db
       .prepare(
@@ -261,6 +341,19 @@ export class D1Repository {
       .bind(userId)
       .all<{ video_id: string }>();
     return new Set((rows.results ?? []).map((r) => r.video_id));
+  }
+
+  async unlikeTrack(userId: string, videoId: string): Promise<void> {
+    await this.db
+      .prepare('DELETE FROM liked_tracks WHERE user_id = ? AND video_id = ?')
+      .bind(userId, videoId)
+      .run();
+    await this.db
+      .prepare(
+        "UPDATE swipe_history SET direction = 'RIGHT' WHERE user_id = ? AND video_id = ? AND direction = 'LEFT'"
+      )
+      .bind(userId, videoId)
+      .run();
   }
 
   async getLikedTracks(userId: string): Promise<TrackDto[]> {

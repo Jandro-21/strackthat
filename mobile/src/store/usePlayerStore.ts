@@ -3,16 +3,36 @@ import { strackthatApi } from '../api/client';
 import { audioEngine } from '../audio/AudioEngine';
 import { Track } from '../types/music';
 
+function shuffleTracks(tracks: Track[], firstTrack?: Track): Track[] {
+  const pool = firstTrack
+    ? tracks.filter((t) => t.videoId !== firstTrack.videoId)
+    : [...tracks];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return firstTrack ? [firstTrack, ...pool] : pool;
+}
+
 interface PlayerState {
   currentTrack: Track | null;
   queue: Track[];
   queueIndex: number;
   isPlaying: boolean;
   isBuffering: boolean;
+  shuffle: boolean;
   positionSec: number;
   durationSec: number;
   playbackError: string | null;
-  playTrack: (track: Track, newQueue?: Track[]) => Promise<void>;
+  playTrack: (
+    track: Track,
+    newQueue?: Track[],
+    options?: { shuffleQueue?: boolean }
+  ) => Promise<void>;
+  playShuffled: (tracks: Track[]) => Promise<void>;
+  setShuffle: (enabled: boolean) => void;
+  toggleShuffle: () => void;
+  updateCurrentTrackLike: (isLiked: boolean) => void;
   togglePlayPause: () => void;
   playNext: () => Promise<void>;
   playPrevious: () => Promise<void>;
@@ -26,17 +46,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   queueIndex: -1,
   isPlaying: false,
   isBuffering: false,
+  shuffle: false,
   positionSec: 0,
   durationSec: 0,
   playbackError: null,
 
-  playTrack: async (track, newQueue) => {
-    const queue =
+  playTrack: async (track, newQueue, options) => {
+    const rawQueue =
       newQueue && newQueue.length > 0
         ? newQueue
         : get().queue.length > 0
           ? get().queue
           : [track];
+
+    const queue = options?.shuffleQueue ? shuffleTracks(rawQueue, track) : rawQueue;
     const idx = queue.findIndex((t) => t.videoId === track.videoId);
     const resolvedQueue = idx >= 0 ? queue : [track, ...queue];
     const resolvedIndex = idx >= 0 ? idx : 0;
@@ -45,6 +68,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTrack: track,
       queue: resolvedQueue,
       queueIndex: resolvedIndex,
+      ...(options?.shuffleQueue !== undefined ? { shuffle: options.shuffleQueue } : {}),
       isPlaying: true,
       isBuffering: true,
       positionSec: 0,
@@ -76,6 +100,25 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
+  playShuffled: async (tracks) => {
+    if (tracks.length === 0) return;
+    const shuffled = shuffleTracks(tracks);
+    set({ shuffle: true });
+    await get().playTrack(shuffled[0], shuffled, { shuffleQueue: true });
+  },
+
+  setShuffle: (enabled) => set({ shuffle: enabled }),
+
+  toggleShuffle: () => set((s) => ({ shuffle: !s.shuffle })),
+
+  updateCurrentTrackLike: (isLiked) =>
+    set((s) => ({
+      currentTrack: s.currentTrack ? { ...s.currentTrack, isLiked } : null,
+      queue: s.queue.map((t) =>
+        s.currentTrack && t.videoId === s.currentTrack.videoId ? { ...t, isLiked } : t
+      ),
+    })),
+
   togglePlayPause: () => {
     if (!get().currentTrack) return;
     const playing = audioEngine.toggleMainPlayPause();
@@ -83,9 +126,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   playNext: async () => {
-    const { queue, queueIndex } = get();
+    const { queue, queueIndex, shuffle } = get();
     if (queue.length === 0) return;
-    const nextIdx = (queueIndex + 1) % queue.length;
+    let nextIdx = (queueIndex + 1) % queue.length;
+    if (shuffle && queue.length > 1) {
+      do {
+        nextIdx = Math.floor(Math.random() * queue.length);
+      } while (nextIdx === queueIndex);
+    }
     await get().playTrack(queue[nextIdx], queue);
   },
 

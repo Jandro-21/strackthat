@@ -17,11 +17,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(init.headers as Record<string, string> | undefined),
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
 
   const res = await fetch(`${baseUrl}${path}`, { ...init, headers });
   if (!res.ok) {
@@ -74,7 +72,8 @@ export const strackthatApi = {
       dataSyncId?: string;
       authUser?: string;
       delegatedSessionId?: string;
-    }
+    },
+    sessionToken?: string
   ): Promise<{
     linked: boolean;
     email?: string;
@@ -85,6 +84,7 @@ export const strackthatApi = {
   }> {
     return request('/api/auth/ytmusic-cookie', {
       method: 'POST',
+      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : undefined,
       body: JSON.stringify({ cookie, accountId, ...sessionMeta }),
     });
   },

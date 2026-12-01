@@ -218,7 +218,8 @@ export default function GoogleAuthModal() {
           dataSyncId: payload.dataSyncId || undefined,
           authUser: payload.authUser || '0',
           delegatedSessionId: payload.delegatedSessionId || undefined,
-        }
+        },
+        initialAuth.sessionToken
       );
 
       const finalAccounts = (linkRes.accounts ?? initialAuth.accounts).map((acc) =>

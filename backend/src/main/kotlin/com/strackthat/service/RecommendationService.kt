@@ -27,7 +27,8 @@ class RecommendationService(
 
     private val accentPalette = listOf("#C8FF00", "#FF4D8D", "#00E5FF", "#FFE600")
 
-    suspend fun getDailyMixes(userId: String): List<MixDto> = coroutineScope {
+    /** Daily Mixes for [userId]; anonymous callers (null) get unpersonalized mixes. */
+    suspend fun getDailyMixes(userId: String?): List<MixDto> = coroutineScope {
         val session = repo.getActiveSession(userId)
         val seeds = repo.getTopSeeds(userId, limit = 5)
         val localLiked = repo.getLikedTracks(userId)
@@ -130,7 +131,8 @@ class RecommendationService(
         mixes
     }
 
-    suspend fun getSwipeDeck(userId: String, limit: Int = 15, genreFilter: String? = null): List<SwipeCandidateDto> = coroutineScope {
+    /** Swipe deck for [userId]; anonymous callers (null) get unpersonalized candidates. */
+    suspend fun getSwipeDeck(userId: String?, limit: Int = 15, genreFilter: String? = null): List<SwipeCandidateDto> = coroutineScope {
         val session = repo.getActiveSession(userId)
         val swipedIds = repo.getSwipedVideoIds(userId)
         val localLiked = repo.getLikedTracks(userId)

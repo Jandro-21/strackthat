@@ -4,11 +4,39 @@ import com.strackthat.db.MusicRepository
 import com.strackthat.innertube.InnerTubeClient
 import com.strackthat.model.ApiErrorDto
 import com.strackthat.model.ImportPlaylistRequest
+import com.strackthat.model.TrackDto
 import com.strackthat.service.AuthService
 import io.ktor.http.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+
+private const val MAX_IMPORT_TRACKS = 500
+private const val MAX_NAME_LENGTH = 200
+private const val MAX_DESCRIPTION_LENGTH = 2000
+private const val MAX_TEXT_FIELD_LENGTH = 200
+
+/** Validates playlist import payload limits; returns an error message or null when valid. */
+private fun validateImportRequest(req: ImportPlaylistRequest): String? {
+    if (req.name.isBlank()) return "Playlist name is required"
+    if (req.name.length > MAX_NAME_LENGTH) return "Playlist name exceeds $MAX_NAME_LENGTH characters"
+    if (req.description.length > MAX_DESCRIPTION_LENGTH) {
+        return "Playlist description exceeds $MAX_DESCRIPTION_LENGTH characters"
+    }
+    if (req.source.length > MAX_TEXT_FIELD_LENGTH) {
+        return "Playlist source exceeds $MAX_TEXT_FIELD_LENGTH characters"
+    }
+    if (req.tracks.isEmpty()) return "At least one track is required"
+    if (req.tracks.size > MAX_IMPORT_TRACKS) return "Playlist cannot exceed $MAX_IMPORT_TRACKS tracks"
+    req.tracks.forEach { track ->
+        if (!isValidVideoId(track.videoId)) return "Invalid videoId: ${track.videoId}"
+        if (track.title.length > MAX_TEXT_FIELD_LENGTH) return "Track title exceeds $MAX_TEXT_FIELD_LENGTH characters"
+        if (track.artist.length > MAX_TEXT_FIELD_LENGTH) return "Track artist exceeds $MAX_TEXT_FIELD_LENGTH characters"
+        if (track.album?.length ?: 0 > MAX_TEXT_FIELD_LENGTH) return "Track album exceeds $MAX_TEXT_FIELD_LENGTH characters"
+        if (track.genre?.length ?: 0 > MAX_TEXT_FIELD_LENGTH) return "Track genre exceeds $MAX_TEXT_FIELD_LENGTH characters"
+    }
+    return null
+}
 
 fun Route.playlistRoutes(
     innerTube: InnerTubeClient,
@@ -58,7 +86,7 @@ fun Route.playlistRoutes(
                 call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Missing playlistId"))
                 return@post
             }
-            val userId = call.optionalUserId(authService)
+            val userId = call.requireUserId(authService) ?: return@post
             val local = repo.getPlaylistById(userId, playlistId)
             if (local == null) {
                 call.respond(HttpStatusCode.NotFound, ApiErrorDto("Playlist not found"))
@@ -84,20 +112,18 @@ fun Route.playlistRoutes(
         }
 
         post("/import") {
-            val userId = call.optionalUserId(authService)
-            val effectiveUserId = if (userId == "guest-local-user") {
-                repo.upsertUser("guest@strackthat.app", "Strackthat Guest", null)
-            } else userId
-
+            val userId = call.requireUserId(authService) ?: return@post
             val req = call.receive<ImportPlaylistRequest>()
-            if (req.name.isBlank() || req.tracks.isEmpty()) {
-                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Playlist name and at least one track are required"))
+
+            val validationError = validateImportRequest(req)
+            if (validationError != null) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorDto(validationError))
                 return@post
             }
 
             var ytPlaylistId: String? = null
             if (req.createOnYtMusic) {
-                val session = repo.getActiveSession(effectiveUserId)
+                val session = repo.getActiveSession(userId)
                 ytPlaylistId = innerTube.createPlaylistAndAddTracks(
                     title = req.name,
                     description = req.description,
@@ -107,7 +133,7 @@ fun Route.playlistRoutes(
             }
 
             val saved = repo.savePlaylist(
-                userId = effectiveUserId,
+                userId = userId,
                 title = req.name,
                 description = req.description,
                 source = req.source,

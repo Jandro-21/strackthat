@@ -277,19 +277,26 @@ class MusicRepository {
 
     fun getActiveCookie(userId: String): String? = getActiveSession(userId).cookie
 
-    fun getActiveSession(userId: String): AccountSession = transaction {
-        val activeId = UsersTable.selectAll().where { UsersTable.id eq userId }
-            .singleOrNull()?.get(UsersTable.activeAccountId) ?: return@transaction AccountSession()
-        val row = MusicAccountsTable.selectAll().where { MusicAccountsTable.id eq activeId }
-            .singleOrNull() ?: return@transaction AccountSession()
-        AccountSession(
-            cookie = row[MusicAccountsTable.ytMusicCookie],
-            oauthAccessToken = row[MusicAccountsTable.oauthAccessToken],
-            visitorData = row[MusicAccountsTable.visitorData],
-            dataSyncId = row[MusicAccountsTable.dataSyncId],
-            authUser = row[MusicAccountsTable.authUser] ?: "0",
-            delegatedSessionId = row[MusicAccountsTable.delegatedSessionId]
-        )
+    /**
+     * Resolves the active YT Music session for [userId]. Anonymous callers (null)
+     * get an empty session: no cookies, no OAuth token, public InnerTube requests only.
+     */
+    fun getActiveSession(userId: String?): AccountSession {
+        if (userId == null) return AccountSession()
+        return transaction {
+            val activeId = UsersTable.selectAll().where { UsersTable.id eq userId }
+                .singleOrNull()?.get(UsersTable.activeAccountId) ?: return@transaction AccountSession()
+            val row = MusicAccountsTable.selectAll().where { MusicAccountsTable.id eq activeId }
+                .singleOrNull() ?: return@transaction AccountSession()
+            AccountSession(
+                cookie = row[MusicAccountsTable.ytMusicCookie],
+                oauthAccessToken = row[MusicAccountsTable.oauthAccessToken],
+                visitorData = row[MusicAccountsTable.visitorData],
+                dataSyncId = row[MusicAccountsTable.dataSyncId],
+                authUser = row[MusicAccountsTable.authUser] ?: "0",
+                delegatedSessionId = row[MusicAccountsTable.delegatedSessionId]
+            )
+        }
     }
 
     fun recordSwipe(userId: String, direction: SwipeDirection, track: TrackDto) = transaction {
@@ -317,7 +324,8 @@ class MusicRepository {
         }
     }
 
-    fun getSwipedVideoIds(userId: String): Set<String> = transaction {
+    fun getSwipedVideoIds(userId: String?): Set<String> = transaction {
+        if (userId == null) return@transaction emptySet()
         SwipeHistoryTable.selectAll().where { SwipeHistoryTable.userId eq userId }
             .map { it[SwipeHistoryTable.videoId] }
             .toSet()
@@ -336,7 +344,8 @@ class MusicRepository {
         }
     }
 
-    fun getLikedTracks(userId: String): List<TrackDto> = transaction {
+    fun getLikedTracks(userId: String?): List<TrackDto> = transaction {
+        if (userId == null) return@transaction emptyList()
         LikedTracksTable.selectAll()
             .where { LikedTracksTable.userId eq userId }
             .orderBy(LikedTracksTable.likedAt, SortOrder.DESC)
@@ -366,7 +375,8 @@ class MusicRepository {
         }
     }
 
-    fun getTopSeeds(userId: String, limit: Int = 5): List<String> = transaction {
+    fun getTopSeeds(userId: String?, limit: Int = 5): List<String> = transaction {
+        if (userId == null) return@transaction emptyList()
         val fromLikes = LikedTracksTable.selectAll()
             .where { LikedTracksTable.userId eq userId }
             .orderBy(LikedTracksTable.likedAt, SortOrder.DESC)
@@ -435,7 +445,8 @@ class MusicRepository {
         updated > 0
     }
 
-    fun getPlaylistById(userId: String, playlistId: String): PlaylistDto? = transaction {
+    fun getPlaylistById(userId: String?, playlistId: String): PlaylistDto? = transaction {
+        if (userId == null) return@transaction null
         val pRow = PlaylistsTable.selectAll()
             .where { (PlaylistsTable.id eq playlistId) and (PlaylistsTable.userId eq userId) }
             .singleOrNull() ?: return@transaction null
@@ -464,7 +475,8 @@ class MusicRepository {
         )
     }
 
-    fun getPlaylists(userId: String): List<PlaylistDto> = transaction {
+    fun getPlaylists(userId: String?): List<PlaylistDto> = transaction {
+        if (userId == null) return@transaction emptyList()
         PlaylistsTable.selectAll()
             .where { PlaylistsTable.userId eq userId }
             .orderBy(PlaylistsTable.createdAt, SortOrder.DESC)

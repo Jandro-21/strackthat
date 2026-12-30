@@ -109,7 +109,6 @@ fun Route.musicRoutes(
                 PlaybackStreamDto(
                     videoId = videoId,
                     proxyStreamUrl = "/api/stream/audio/$videoId",
-                    directStreamUrl = resolved.url,
                     mimeType = resolved.mimeType,
                     durationMs = resolved.durationMs,
                     bitrate = resolved.bitrate

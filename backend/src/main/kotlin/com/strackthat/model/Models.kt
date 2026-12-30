@@ -59,7 +59,6 @@ data class SwipeActionResponse(
 data class PlaybackStreamDto(
     val videoId: String,
     val proxyStreamUrl: String,
-    val directStreamUrl: String? = null,
     val mimeType: String = "audio/mp4",
     val durationMs: Long,
     val bitrate: Int = 128000

@@ -51,3 +51,52 @@ jobs:
       - run: pip install -e ".[dev]"
       - name: Run pytest
         run: pytest
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            worker/package-lock.json
+            mobile/package-lock.json
+
+      - name: npm audit (worker)
+        working-directory: worker
+        run: |
+          npm ci
+          npm audit --audit-level=high
+
+      - name: npm audit (mobile)
+        working-directory: mobile
+        run: |
+          npm ci
+          npm audit --audit-level=high
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: pip-audit (scripts/spotify-export)
+        working-directory: scripts/spotify-export
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" pip-audit
+          pip-audit
+
+      - name: Install gitleaks
+        run: |
+          GITLEAKS_VERSION="8.30.1"
+          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          tar -xzf gitleaks.tar.gz gitleaks
+          sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Scan repository for secrets (gitleaks)
+        run: gitleaks detect --source . --exit-code 1 --no-banner

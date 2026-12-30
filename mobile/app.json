@@ -48,7 +48,8 @@
           "enableBackgroundPlayback": true
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-secure-store"
     ],
     "extra": {
       "router": {

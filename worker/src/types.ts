@@ -1,7 +1,11 @@
 export interface WorkerBindings {
   DB: D1Database;
+  /** HMAC key for session tokens. Required: requests fail closed when missing. */
   SESSION_SECRET?: string;
+  /** Expected `aud` of Google idTokens. Required for Google login. */
   GOOGLE_CLIENT_ID?: string;
+  /** Comma-separated list of origins allowed for cross-origin requests. */
+  ALLOWED_ORIGINS?: string;
 }
 
 export interface TrackDto {

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import { cors } from 'hono/cors';
-import { resolveGoogleProfile, signSessionToken, verifySessionToken } from './auth';
+import { AuthError, resolveGoogleProfile, signSessionToken, verifySessionToken } from './auth';
 import {
   createYtPlaylist,
   getAccountInfo,
@@ -14,22 +15,180 @@ import {
   searchSongs,
   unlikeTrack,
 } from './innertube';
-import { D1Repository } from './repo';
+import { AccountSession, D1Repository } from './repo';
 import { MixDto, SwipeCandidateDto, SwipeDirection, TrackDto, WorkerBindings } from './types';
 
-const app = new Hono<{ Bindings: WorkerBindings }>();
+type AppEnv = { Bindings: WorkerBindings };
+
+const app = new Hono<AppEnv>();
+
+/* ------------------------------------------------------------------ */
+/* Security headers (every response)                                   */
+/* ------------------------------------------------------------------ */
+
+app.use('*', async (c, next) => {
+  await next();
+  c.res.headers.set('X-Content-Type-Options', 'nosniff');
+  c.res.headers.set('Referrer-Policy', 'no-referrer');
+  c.res.headers.set('X-Frame-Options', 'DENY');
+  if (c.req.path.startsWith('/api/auth')) {
+    c.res.headers.set('Cache-Control', 'no-store');
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Auth configuration — fail closed                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The session secret comes exclusively from the environment. There is no
+ * hardcoded default: when SESSION_SECRET is missing or empty, every route
+ * that relies on auth refuses to run (500) instead of silently accepting
+ * unauthenticated writes or verifying tokens against a known key.
+ */
+function getSessionSecret(env: WorkerBindings): string | null {
+  const secret = env.SESSION_SECRET?.trim();
+  return secret ? secret : null;
+}
+
+app.use('/api/*', async (c, next) => {
+  if (!getSessionSecret(c.env)) {
+    return c.json({ error: 'Server auth not configured (SESSION_SECRET missing)' }, 500);
+  }
+  await next();
+});
+
+/* ------------------------------------------------------------------ */
+/* CORS — allow-list from ALLOWED_ORIGINS                               */
+/* ------------------------------------------------------------------ */
+
+function getAllowedOrigins(env: WorkerBindings): string[] {
+  return (env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Returns the request origin only when it is explicitly listed in
+ * ALLOWED_ORIGINS. Unlisted origins (and native mobile clients, which send
+ * no Origin header) receive no Access-Control-Allow-Origin header at all.
+ */
+function resolveAllowedOrigin(env: WorkerBindings, requestOrigin: string | undefined): string | null {
+  if (!requestOrigin) return null;
+  return getAllowedOrigins(env).includes(requestOrigin) ? requestOrigin : null;
+}
 
 app.use(
   '*',
   cors({
-    origin: '*',
+    origin: (origin, c) => resolveAllowedOrigin(c.env, origin) ?? undefined,
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization', 'Range'],
     exposeHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length'],
   })
 );
 
-const DEFAULT_SECRET = 'strackthat-dev-secret-change-in-prod';
+/* ------------------------------------------------------------------ */
+/* Best-effort in-memory rate limiting per client IP                    */
+/*                                                                      */
+/* Limitation: counters live in each Worker isolate's memory, so the    */
+/* limits are per-isolate and approximate across Cloudflare's fleet     */
+/* (there is no global counter). They blunt brute-force/abuse but are   */
+/* not a hard guarantee. CF-Connecting-IP is set by Cloudflare's edge   */
+/* and cannot be spoofed by clients.                                    */
+/* ------------------------------------------------------------------ */
+
+const RATE_WINDOW_MS = 60_000;
+const MAX_TRACKED_IPS = 10_000;
+const rateBuckets = new Map<string, { count: number; windowStart: number }>();
+
+function checkRateLimit(key: string, limit: number): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  if (rateBuckets.size > MAX_TRACKED_IPS) {
+    for (const [k, v] of rateBuckets) {
+      if (now - v.windowStart >= RATE_WINDOW_MS) rateBuckets.delete(k);
+    }
+  }
+  const bucket = rateBuckets.get(key);
+  if (!bucket || now - bucket.windowStart >= RATE_WINDOW_MS) {
+    rateBuckets.set(key, { count: 1, windowStart: now });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  bucket.count += 1;
+  if (bucket.count > limit) {
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((bucket.windowStart + RATE_WINDOW_MS - now) / 1000)
+    );
+    return { allowed: false, retryAfterSec };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function clientIp(c: Context<AppEnv>): string {
+  return c.req.header('CF-Connecting-IP') ?? 'unknown';
+}
+
+app.use('/api/auth/*', async (c, next) => {
+  const rl = checkRateLimit(`auth:${clientIp(c)}`, 20);
+  if (!rl.allowed) {
+    return c.json({ error: 'Too many auth requests' }, 429, {
+      'Retry-After': String(rl.retryAfterSec),
+    });
+  }
+  await next();
+});
+
+app.use('/api/stream/audio/*', async (c, next) => {
+  const rl = checkRateLimit(`stream:${clientIp(c)}`, 300);
+  if (!rl.allowed) {
+    return c.json({ error: 'Too many stream requests' }, 429, {
+      'Retry-After': String(rl.retryAfterSec),
+    });
+  }
+  await next();
+});
+
+/* ------------------------------------------------------------------ */
+/* Shared constants and helpers                                         */
+/* ------------------------------------------------------------------ */
+
+const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+
+function isValidVideoId(value: unknown): value is string {
+  return typeof value === 'string' && VIDEO_ID_PATTERN.test(value);
+}
+
+const ANONYMOUS_SESSION: AccountSession = {
+  cookie: null,
+  oauthAccessToken: null,
+  visitorData: null,
+  dataSyncId: null,
+  authUser: '0',
+  delegatedSessionId: null,
+};
+
+/** Session of the user when authenticated; empty (public) session otherwise. */
+async function sessionFor(repo: D1Repository, userId: string | null): Promise<AccountSession> {
+  return userId ? repo.getActiveSession(userId) : ANONYMOUS_SESSION;
+}
+
+/**
+ * Resolves the authenticated userId from the Bearer session token, or null
+ * for anonymous requests. Anonymous users get no personalization; they are
+ * never mapped to a shared guest account.
+ */
+async function resolveOptionalUser(c: Context<AppEnv>): Promise<string | null> {
+  const secret = getSessionSecret(c.env);
+  if (!secret) return null; // defensive; the fail-closed middleware rejects first
+  return verifySessionToken(c.req.header('Authorization'), secret);
+}
+
+/** Write routes: a valid, unexpired session token is required (401 otherwise). */
+async function requireUser(c: Context<AppEnv>): Promise<string | null> {
+  return resolveOptionalUser(c);
+}
 
 const DEFAULT_GENRES: Array<[string, string]> = [
   ['Synthwave & Electronic', 'electronic synthwave indie dance'],
@@ -117,42 +276,37 @@ function mergeLikedPools(localLiked: TrackDto[], ytLiked: TrackDto[]): TrackDto[
   return Array.from(map.values());
 }
 
-async function resolveOptionalUser(c: any, repo: D1Repository): Promise<string> {
-  const secret = c.env.SESSION_SECRET || DEFAULT_SECRET;
-  const uid = await verifySessionToken(c.req.header('Authorization'), secret);
-  if (uid) return uid;
-  return repo.ensureGuestUser();
-}
-
-async function requireUser(c: any): Promise<string | null> {
-  const secret = c.env.SESSION_SECRET || DEFAULT_SECRET;
-  const uid = await verifySessionToken(c.req.header('Authorization'), secret);
-  if (!uid) {
-    return null;
-  }
-  return uid;
-}
-
 app.get('/health', (c) =>
   c.json({ status: 'ok', service: 'strackthat-worker', runtime: 'cloudflare-workers' })
 );
 
-// --- Auth Routes ---
+/* ------------------------------------------------------------------ */
+/* Auth Routes                                                          */
+/* ------------------------------------------------------------------ */
+
 app.post('/api/auth/google', async (c) => {
-  const repo = new D1Repository(c.env.DB);
   const body = (await c.req.json().catch(() => ({}))) as {
     idToken?: string;
     accessToken?: string;
-    email?: string;
-    displayName?: string;
-    avatarUrl?: string;
   };
 
-  const profile = await resolveGoogleProfile({
-    ...body,
-    googleClientId: c.env.GOOGLE_CLIENT_ID,
-  });
+  // Identity is established exclusively from a verified Google idToken;
+  // email-only payloads are rejected (AuthError -> 401/500).
+  let profile;
+  try {
+    profile = await resolveGoogleProfile({
+      idToken: body.idToken,
+      accessToken: body.accessToken,
+      googleClientId: c.env.GOOGLE_CLIENT_ID,
+    });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return c.json({ error: err.message }, err.status);
+    }
+    throw err;
+  }
 
+  const repo = new D1Repository(c.env.DB);
   const userId = await repo.upsertUser(profile.email, profile.displayName, profile.avatarUrl);
   const accounts =
     profile.accounts.length > 0
@@ -170,7 +324,8 @@ app.post('/api/auth/google', async (c) => {
 
   await repo.upsertAccounts(userId, accounts, body.accessToken);
   const saved = await repo.getUserAccounts(userId);
-  const sessionToken = await signSessionToken(userId, c.env.SESSION_SECRET || DEFAULT_SECRET);
+  // The fail-closed middleware guarantees SESSION_SECRET is set for /api/*.
+  const sessionToken = await signSessionToken(userId, getSessionSecret(c.env)!);
 
   return c.json({
     sessionToken,
@@ -249,16 +404,19 @@ app.post('/api/auth/ytmusic-cookie', async (c) => {
   });
 });
 
-// --- Music Routes ---
+/* ------------------------------------------------------------------ */
+/* Music Routes                                                         */
+/* ------------------------------------------------------------------ */
+
 app.get('/api/music/search', async (c) => {
   const query = c.req.query('q')?.trim();
   if (!query) return c.json({ error: "Query parameter 'q' is required" }, 400);
 
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
+  const userId = await resolveOptionalUser(c);
   const [session, liked] = await Promise.all([
-    repo.getActiveSession(userId),
-    repo.getLikedTracks(userId),
+    sessionFor(repo, userId),
+    userId ? repo.getLikedTracks(userId) : Promise.resolve([] as TrackDto[]),
   ]);
   const likedIds = new Set(liked.map((t) => t.videoId));
   const results = await searchSongs(query, session);
@@ -267,11 +425,11 @@ app.get('/api/music/search', async (c) => {
 
 app.get('/api/music/mixes', async (c) => {
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
+  const userId = await resolveOptionalUser(c);
   const [session, seeds, localLiked] = await Promise.all([
-    repo.getActiveSession(userId),
-    repo.getTopSeeds(userId, 5),
-    repo.getLikedTracks(userId),
+    sessionFor(repo, userId),
+    userId ? repo.getTopSeeds(userId, 5) : Promise.resolve([] as string[]),
+    userId ? repo.getLikedTracks(userId) : Promise.resolve([] as TrackDto[]),
   ]);
 
   const [rawHomeSections, ytLiked] = await Promise.all([
@@ -401,7 +559,8 @@ app.get('/api/music/mixes', async (c) => {
 
 app.get('/api/music/liked', async (c) => {
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
+  const userId = await resolveOptionalUser(c);
+  if (!userId) return c.json([]); // anonymous: likes are personal, no shared pool
   const [localLiked, session] = await Promise.all([
     repo.getLikedTracks(userId),
     repo.getActiveSession(userId),
@@ -411,19 +570,24 @@ app.get('/api/music/liked', async (c) => {
 });
 
 app.post('/api/music/like', async (c) => {
+  const userId = await requireUser(c);
+  if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
   const body = (await c.req.json().catch(() => ({}))) as { videoId?: string; track?: TrackDto };
   const videoId = body.videoId || body.track?.videoId;
   if (!videoId) return c.json({ error: 'videoId is required' }, 400);
+  if (!isValidVideoId(videoId)) return c.json({ error: 'Invalid videoId' }, 400);
 
-  const track: TrackDto = body.track ?? {
-    videoId,
-    title: `Track ${videoId}`,
-    artist: 'YouTube Music',
-    durationMs: 180000,
-    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-  };
+  const track: TrackDto = body.track
+    ? { ...body.track, videoId }
+    : {
+        videoId,
+        title: `Track ${videoId}`,
+        artist: 'YouTube Music',
+        durationMs: 180000,
+        thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      };
   await repo.recordSwipe(userId, 'LEFT', track);
   const session = await repo.getActiveSession(userId);
   const syncedToYtMusic = await likeTrack(videoId, session);
@@ -431,10 +595,13 @@ app.post('/api/music/like', async (c) => {
 });
 
 app.post('/api/music/unlike', async (c) => {
+  const userId = await requireUser(c);
+  if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
   const body = (await c.req.json().catch(() => ({}))) as { videoId?: string };
   if (!body.videoId) return c.json({ error: 'videoId is required' }, 400);
+  if (!isValidVideoId(body.videoId)) return c.json({ error: 'Invalid videoId' }, 400);
 
   await repo.unlikeTrack(userId, body.videoId);
   const session = await repo.getActiveSession(userId);
@@ -443,8 +610,10 @@ app.post('/api/music/unlike', async (c) => {
 });
 
 app.post('/api/music/history', async (c) => {
+  const userId = await requireUser(c);
+  if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
   const track = (await c.req.json()) as TrackDto;
   await repo.recordPlay(userId, track);
   return c.json({ recorded: true }, 202);
@@ -452,9 +621,11 @@ app.post('/api/music/history', async (c) => {
 
 app.get('/api/music/stream/:videoId', async (c) => {
   const videoId = c.req.param('videoId');
+  if (!isValidVideoId(videoId)) return c.json({ error: 'Invalid videoId' }, 400);
+
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
-  const session = await repo.getActiveSession(userId);
+  const userId = await resolveOptionalUser(c);
+  const session = await sessionFor(repo, userId);
   const resolved = await resolveAudioStream(videoId, session);
   if (!resolved) {
     return c.json({ error: `Could not resolve playable audio stream for ${videoId}` }, 404);
@@ -462,7 +633,6 @@ app.get('/api/music/stream/:videoId', async (c) => {
   return c.json({
     videoId,
     proxyStreamUrl: `/api/stream/audio/${videoId}`,
-    directStreamUrl: resolved.url,
     mimeType: resolved.mimeType,
     durationMs: resolved.durationMs,
     bitrate: resolved.bitrate,
@@ -473,9 +643,11 @@ app.get('/api/music/stream/:videoId', async (c) => {
 // --- Streaming Proxy with HTTP Range Support ---
 app.get('/api/stream/audio/:videoId', async (c) => {
   const videoId = c.req.param('videoId');
+  if (!isValidVideoId(videoId)) return c.json({ error: 'Invalid videoId' }, 400);
+
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
-  const session = await repo.getActiveSession(userId);
+  const userId = await resolveOptionalUser(c);
+  const session = await sessionFor(repo, userId);
   const resolved = await resolveAudioStream(videoId, session);
   if (!resolved) {
     return c.json({ error: `Stream unavailable for ${videoId}` }, 404);
@@ -495,7 +667,9 @@ app.get('/api/stream/audio/:videoId', async (c) => {
   if (contentRange) respHeaders.set('Content-Range', contentRange);
   const contentLength = upstream.headers.get('Content-Length');
   if (contentLength) respHeaders.set('Content-Length', contentLength);
-  respHeaders.set('Access-Control-Allow-Origin', '*');
+  // Only allow-listed origins get an ACAO header (native apps send no Origin).
+  const allowedOrigin = resolveAllowedOrigin(c.env, c.req.header('Origin'));
+  if (allowedOrigin) respHeaders.set('Access-Control-Allow-Origin', allowedOrigin);
 
   return new Response(upstream.body, {
     status: upstream.status,
@@ -503,18 +677,25 @@ app.get('/api/stream/audio/:videoId', async (c) => {
   });
 });
 
-// --- Swipe Routes (Left = Match -> Me Gusta, Right = Skip) ---
+/* ------------------------------------------------------------------ */
+/* Swipe Routes (Left = Match -> Me Gusta, Right = Skip)                */
+/* ------------------------------------------------------------------ */
+
 app.get('/api/swipe/deck', async (c) => {
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
+  const userId = await resolveOptionalUser(c);
   const limit = Math.min(30, Math.max(1, Number(c.req.query('limit') ?? 15)));
   const genre = c.req.query('genre');
+  if (genre && genre.length > 100) {
+    return c.json({ error: 'genre query parameter too long (max 100 chars)' }, 400);
+  }
 
+  // Anonymous users get public sources only: no personal seeds, history or likes.
   const [session, swipedIds, localLiked, seeds] = await Promise.all([
-    repo.getActiveSession(userId),
-    repo.getSwipedVideoIds(userId),
-    repo.getLikedTracks(userId),
-    repo.getTopSeeds(userId, 5),
+    sessionFor(repo, userId),
+    userId ? repo.getSwipedVideoIds(userId) : Promise.resolve(new Set<string>()),
+    userId ? repo.getLikedTracks(userId) : Promise.resolve([] as TrackDto[]),
+    userId ? repo.getTopSeeds(userId, 5) : Promise.resolve([] as string[]),
   ]);
 
   const [ytLiked, homeSections] = await Promise.all([
@@ -629,8 +810,10 @@ app.get('/api/swipe/deck', async (c) => {
 });
 
 app.post('/api/swipe/action', async (c) => {
+  const userId = await requireUser(c);
+  if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
   const body = (await c.req.json()) as {
     videoId: string;
     direction: SwipeDirection;
@@ -638,14 +821,20 @@ app.post('/api/swipe/action', async (c) => {
   };
 
   if (!body.videoId) return c.json({ error: 'videoId is required' }, 400);
+  if (!isValidVideoId(body.videoId)) return c.json({ error: 'Invalid videoId' }, 400);
+  if (body.direction !== 'LEFT' && body.direction !== 'RIGHT') {
+    return c.json({ error: "direction must be 'LEFT' or 'RIGHT'" }, 400);
+  }
 
-  const track: TrackDto = body.track ?? {
-    videoId: body.videoId,
-    title: `Track ${body.videoId}`,
-    artist: 'YouTube Music',
-    durationMs: 180000,
-    thumbnailUrl: `https://i.ytimg.com/vi/${body.videoId}/hqdefault.jpg`,
-  };
+  const track: TrackDto = body.track
+    ? { ...body.track, videoId: body.videoId }
+    : {
+        videoId: body.videoId,
+        title: `Track ${body.videoId}`,
+        artist: 'YouTube Music',
+        durationMs: 180000,
+        thumbnailUrl: `https://i.ytimg.com/vi/${body.videoId}/hqdefault.jpg`,
+      };
 
   await repo.recordSwipe(userId, body.direction, track);
   const matched = body.direction === 'LEFT';
@@ -663,10 +852,15 @@ app.post('/api/swipe/action', async (c) => {
   });
 });
 
-// --- Playlists (Spotify Python Exporter + Library + YT Music Sync/Export) ---
+/* ------------------------------------------------------------------ */
+/* Playlists (Spotify Python Exporter + Library + YT Music Sync/Export) */
+/* ------------------------------------------------------------------ */
+
 app.get('/api/playlists', async (c) => {
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
+  const userId = await resolveOptionalUser(c);
+  if (!userId) return c.json([]); // anonymous: no local library, no YT sync
+
   const [localPlaylists, session] = await Promise.all([
     repo.getPlaylists(userId),
     repo.getActiveSession(userId),
@@ -686,11 +880,11 @@ app.get('/api/playlists', async (c) => {
 app.get('/api/playlists/:playlistId/tracks', async (c) => {
   const playlistId = c.req.param('playlistId');
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
+  const userId = await resolveOptionalUser(c);
   const [local, liked, session] = await Promise.all([
-    repo.getPlaylistById(userId, playlistId),
-    repo.getLikedTracks(userId),
-    repo.getActiveSession(userId),
+    userId ? repo.getPlaylistById(userId, playlistId) : Promise.resolve(null),
+    userId ? repo.getLikedTracks(userId) : Promise.resolve([] as TrackDto[]),
+    sessionFor(repo, userId),
   ]);
   const likedIds = new Set(liked.map((t) => t.videoId));
   if (local && local.tracks.length > 0) {
@@ -702,9 +896,11 @@ app.get('/api/playlists/:playlistId/tracks', async (c) => {
 });
 
 app.post('/api/playlists/:playlistId/export', async (c) => {
+  const userId = await requireUser(c);
+  if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+
   const playlistId = c.req.param('playlistId');
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
   const local = await repo.getPlaylistById(userId, playlistId);
   if (!local) return c.json({ error: 'Playlist not found' }, 404);
 
@@ -727,8 +923,10 @@ app.post('/api/playlists/:playlistId/export', async (c) => {
 });
 
 app.post('/api/playlists/import', async (c) => {
+  const userId = await requireUser(c);
+  if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+
   const repo = new D1Repository(c.env.DB);
-  const userId = await resolveOptionalUser(c, repo);
   const body = (await c.req.json()) as {
     name: string;
     description?: string;
@@ -739,6 +937,26 @@ app.post('/api/playlists/import', async (c) => {
 
   if (!body.name?.trim() || !Array.isArray(body.tracks) || body.tracks.length === 0) {
     return c.json({ error: 'Playlist name and at least one track are required' }, 400);
+  }
+  if (body.tracks.length > 500) {
+    return c.json({ error: 'Too many tracks (max 500)' }, 400);
+  }
+  if (body.name.trim().length > 200) {
+    return c.json({ error: 'Playlist name too long (max 200 chars)' }, 400);
+  }
+  if (body.description && body.description.length > 2000) {
+    return c.json({ error: 'Description too long (max 2000 chars)' }, 400);
+  }
+  for (const t of body.tracks) {
+    if (!t || !isValidVideoId(t.videoId)) {
+      return c.json({ error: 'Every track requires a valid videoId' }, 400);
+    }
+    if (typeof t.title !== 'string' || t.title.length > 200) {
+      return c.json({ error: 'Track title must be at most 200 chars' }, 400);
+    }
+    if (typeof t.artist !== 'string' || t.artist.length > 200) {
+      return c.json({ error: 'Track artist must be at most 200 chars' }, 400);
+    }
   }
 
   let ytPlaylistId: string | null = null;

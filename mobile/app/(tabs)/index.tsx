@@ -20,7 +20,7 @@ import { TrackRow } from '../../src/components/TrackRow';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import { usePlayerStore } from '../../src/store/usePlayerStore';
 import { useSettingsStore } from '../../src/store/useSettingsStore';
-import { brutalCardStyle } from '../../src/theme/themes';
+import { cardStyle, pressTransform } from '../../src/theme/themes';
 import { Mix, Track } from '../../src/types/music';
 
 export default function HomeMixesScreen() {
@@ -114,9 +114,29 @@ export default function HomeMixesScreen() {
         <View style={styles.header}>
           <View style={styles.brandCol}>
             <View style={styles.brandRow}>
-              <Image source={require('../../assets/icon.png')} style={styles.logoMark} />
-              <View style={[styles.brandBadge, { backgroundColor: theme.accentLime }]}>
-                <Text style={styles.brandText}>STRACKTHAT</Text>
+              <Image
+                source={require('../../assets/icon.png')}
+                style={[
+                  styles.logoMark,
+                  {
+                    borderColor: theme.accentBorderColor,
+                    borderWidth: theme.accentBorderWidth,
+                    borderRadius: theme.coverRadius,
+                  },
+                ]}
+              />
+              <View
+                style={[
+                  styles.brandBadge,
+                  {
+                    backgroundColor: theme.accentLime,
+                    borderColor: theme.accentBorderColor,
+                    borderWidth: theme.accentBorderWidth,
+                    borderRadius: theme.accentRadius,
+                  },
+                ]}
+              >
+                <Text style={[styles.brandText, { color: theme.onAccent }]}>STRACKTHAT</Text>
               </View>
               <View style={[styles.editionPill, { borderColor: theme.borderSoft, backgroundColor: theme.surface }]}>
                 <Text style={[styles.editionText, { color: theme.accentCyan }]}>YT MUSIC</Text>
@@ -130,13 +150,16 @@ export default function HomeMixesScreen() {
           <Pressable
             onPress={() => router.push('/auth')}
             style={[
-              brutalCardStyle(theme, theme.accentCyan),
+              cardStyle(theme, theme.accentCyan),
               styles.accountChip,
               { backgroundColor: theme.surface },
             ]}
           >
             {activeAvatar ? (
-              <Image source={{ uri: activeAvatar }} style={styles.accountAvatar} />
+              <Image
+                source={{ uri: activeAvatar }}
+                style={[styles.accountAvatar, { borderColor: theme.accentCyan }]}
+              />
             ) : (
               <UserCheck size={15} color={theme.accentCyan} strokeWidth={2.5} />
             )}
@@ -150,25 +173,36 @@ export default function HomeMixesScreen() {
         <Pressable
           onPress={() => router.push('/(tabs)/swipe')}
           style={({ pressed }) => [
-            brutalCardStyle(theme, theme.shadow),
+            cardStyle(theme, theme.shadow),
             styles.swipeBanner,
             {
               backgroundColor: theme.accentPink,
-              borderColor: '#09090B',
-              transform: pressed ? [{ translateX: 2 }, { translateY: 2 }] : [],
+              borderColor: theme.accentBorderColor,
+              borderWidth: theme.accentBorderWidth,
+              transform: pressTransform(theme, pressed),
             },
           ]}
         >
-          <View style={styles.swipeIconBox}>
-            <Flame size={22} color="#09090B" strokeWidth={2.5} />
+          <View
+            style={[
+              styles.swipeIconBox,
+              {
+                backgroundColor: theme.accentYellow,
+                borderColor: theme.accentBorderColor,
+                borderWidth: theme.accentBorderWidth,
+                borderRadius: theme.accentRadius,
+              },
+            ]}
+          >
+            <Flame size={22} color={theme.onAccent} strokeWidth={2.5} />
           </View>
           <View style={styles.swipeBannerText}>
-            <Text style={styles.swipeBannerTitle}>MODO SWIPE 15S</Text>
-            <Text style={styles.swipeBannerSub}>
+            <Text style={[styles.swipeBannerTitle, { color: theme.onAccent }]}>MODO SWIPE 15S</Text>
+            <Text style={[styles.swipeBannerSub, { color: theme.onAccent }]}>
               Desliza ← para Match y añade directo a Me Gusta
             </Text>
           </View>
-          <ArrowRight size={20} color="#09090B" strokeWidth={3} />
+          <ArrowRight size={20} color={theme.onAccent} strokeWidth={3} />
         </Pressable>
 
         {/* Mixes Diarios Carousel */}
@@ -194,7 +228,7 @@ export default function HomeMixesScreen() {
             </Text>
           </View>
         ) : errorMsg ? (
-          <View style={[brutalCardStyle(theme), styles.errorBox, { backgroundColor: theme.surface }]}>
+          <View style={[cardStyle(theme), styles.errorBox, { backgroundColor: theme.surface }]}>
             <Text style={[styles.errorTitle, { color: theme.accentPink }]}>
               Error de conexión
             </Text>
@@ -241,7 +275,14 @@ export default function HomeMixesScreen() {
                         playTrack(activeMix.tracks[0], activeMix.tracks);
                       }
                     }}
-                    icon={<Play size={14} color="#09090B" fill="#09090B" strokeWidth={2.5} />}
+                    icon={
+                      <Play
+                        size={14}
+                        color={theme.onAccent}
+                        fill={theme.onAccent}
+                        strokeWidth={2.5}
+                      />
+                    }
                     bgColor={activeMix.accentColor}
                     style={{ paddingVertical: 9, paddingHorizontal: 14 }}
                   />
@@ -282,21 +323,14 @@ const styles = StyleSheet.create({
   logoMark: {
     width: 30,
     height: 30,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: '#09090B',
   },
   brandBadge: {
-    borderWidth: 2,
-    borderColor: '#09090B',
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 4,
   },
   brandText: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#09090B',
     letterSpacing: 1,
   },
   editionPill: {
@@ -320,7 +354,6 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     borderWidth: 1.5,
-    borderColor: '#00E5FF',
   },
   accountChipText: { fontSize: 12, fontWeight: '800' },
   swipeBanner: {
@@ -333,16 +366,12 @@ const styles = StyleSheet.create({
   swipeIconBox: {
     width: 40,
     height: 40,
-    backgroundColor: '#FFE600',
-    borderWidth: 2,
-    borderColor: '#09090B',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 4,
   },
   swipeBannerText: { flex: 1, gap: 2 },
-  swipeBannerTitle: { fontSize: 15, fontWeight: '900', color: '#09090B', letterSpacing: 0.3 },
-  swipeBannerSub: { fontSize: 11, fontWeight: '700', color: '#18181B' },
+  swipeBannerTitle: { fontSize: 15, fontWeight: '900', letterSpacing: 0.3 },
+  swipeBannerSub: { fontSize: 11, fontWeight: '700' },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

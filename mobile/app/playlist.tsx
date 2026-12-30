@@ -17,7 +17,7 @@ import { BrutalButton } from '../src/components/BrutalButton';
 import { TrackRow } from '../src/components/TrackRow';
 import { usePlayerStore } from '../src/store/usePlayerStore';
 import { useSettingsStore } from '../src/store/useSettingsStore';
-import { brutalCardStyle } from '../src/theme/themes';
+import { cardStyle } from '../src/theme/themes';
 import { Track } from '../src/types/music';
 
 export default function PlaylistDetailScreen() {
@@ -129,31 +129,48 @@ export default function PlaylistDetailScreen() {
         <View style={styles.topBar}>
           <Pressable
             onPress={() => router.back()}
-            style={[brutalCardStyle(theme), styles.backBtn, { backgroundColor: theme.surface }]}
+            style={[cardStyle(theme), styles.backBtn, { backgroundColor: theme.surface }]}
           >
             <ArrowLeft size={20} color={theme.text} strokeWidth={2.5} />
           </Pressable>
           <View
             style={[
               styles.sourceBadge,
-              { backgroundColor: ytPlaylistId ? theme.accentLime : theme.accentCyan },
+              {
+                backgroundColor: ytPlaylistId ? theme.accentLime : theme.accentCyan,
+                borderColor: theme.accentBorderColor,
+                borderWidth: theme.accentBorderWidth,
+                borderRadius: theme.accentRadius,
+              },
             ]}
           >
-            <Text style={styles.sourceBadgeText}>
+            <Text style={[styles.sourceBadgeText, { color: theme.onAccent }]}>
               {ytPlaylistId ? 'YT MUSIC ✓' : source}
             </Text>
           </View>
         </View>
 
-        <View style={[brutalCardStyle(theme, theme.accentYellow), styles.heroCard, { backgroundColor: theme.surface }]}>
+        <View style={[cardStyle(theme, theme.accentYellow), styles.heroCard, { backgroundColor: theme.surface }]}>
           {resolvedCover ? (
             <Image
               source={{ uri: resolvedCover }}
-              style={[styles.cover, { borderColor: theme.borderSoft }]}
+              style={[styles.cover, { borderColor: theme.borderSoft, borderRadius: theme.coverRadius }]}
             />
           ) : (
-            <View style={[styles.cover, styles.coverFallback, { backgroundColor: theme.accentYellow }]}>
-              <Text style={styles.coverLetter}>{title.charAt(0).toUpperCase()}</Text>
+            <View
+              style={[
+                styles.cover,
+                styles.coverFallback,
+                {
+                  backgroundColor: theme.accentYellow,
+                  borderColor: theme.accentBorderColor,
+                  borderRadius: theme.coverRadius,
+                },
+              ]}
+            >
+              <Text style={[styles.coverLetter, { color: theme.onAccent }]}>
+                {title.charAt(0).toUpperCase()}
+              </Text>
             </View>
           )}
           <View style={styles.heroMeta}>
@@ -172,7 +189,7 @@ export default function PlaylistDetailScreen() {
             onPress={handlePlayInOrder}
             bgColor={theme.accentLime}
             disabled={tracks.length === 0}
-            icon={<Play size={15} color="#09090B" fill="#09090B" strokeWidth={2.5} />}
+            icon={<Play size={15} color={theme.onAccent} fill={theme.onAccent} strokeWidth={2.5} />}
             style={{ flex: 1, paddingVertical: 10 }}
           />
           <BrutalButton
@@ -180,25 +197,26 @@ export default function PlaylistDetailScreen() {
             onPress={handlePlayShuffle}
             bgColor={theme.accentCyan}
             disabled={tracks.length === 0}
-            icon={<Shuffle size={15} color="#09090B" strokeWidth={2.5} />}
+            icon={<Shuffle size={15} color={theme.onAccent} strokeWidth={2.5} />}
             style={{ flex: 1, paddingVertical: 10 }}
           />
           <Pressable
             onPress={toggleShuffle}
             style={[
-              brutalCardStyle(theme, shuffle ? theme.accentYellow : theme.borderSoft),
+              cardStyle(theme, shuffle ? theme.accentYellow : theme.borderSoft),
               styles.shuffleToggle,
               {
                 backgroundColor: shuffle ? theme.accentYellow : theme.surface,
-                borderColor: shuffle ? '#09090B' : theme.borderSoft,
+                borderColor: shuffle ? theme.accentBorderColor : theme.borderSoft,
+                borderWidth: shuffle ? theme.accentBorderWidth : 1.5,
               },
             ]}
           >
-            <Shuffle size={15} color={shuffle ? '#09090B' : theme.textMuted} strokeWidth={2.5} />
+            <Shuffle size={15} color={shuffle ? theme.onAccent : theme.textMuted} strokeWidth={2.5} />
             <Text
               style={[
                 styles.shuffleToggleText,
-                { color: shuffle ? '#09090B' : theme.textMuted },
+                { color: shuffle ? theme.onAccent : theme.textMuted },
               ]}
             >
               {shuffle ? 'ON' : 'OFF'}
@@ -212,7 +230,7 @@ export default function PlaylistDetailScreen() {
             onPress={handleExport}
             disabled={exporting}
             bgColor={theme.accentYellow}
-            icon={<UploadCloud size={15} color="#09090B" strokeWidth={2.5} />}
+            icon={<UploadCloud size={15} color={theme.onAccent} strokeWidth={2.5} />}
             style={{ marginBottom: 12, paddingVertical: 9 }}
           />
         ) : null}
@@ -262,11 +280,8 @@ const styles = StyleSheet.create({
   sourceBadge: {
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderWidth: 1.5,
-    borderColor: '#09090B',
-    borderRadius: 4,
   },
-  sourceBadgeText: { fontSize: 11, fontWeight: '900', color: '#09090B' },
+  sourceBadgeText: { fontSize: 11, fontWeight: '900' },
   heroCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -278,14 +293,12 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderWidth: 1.5,
-    borderRadius: 4,
   },
   coverFallback: {
     alignItems: 'center',
     justifyContent: 'center',
-    borderColor: '#09090B',
   },
-  coverLetter: { fontSize: 28, fontWeight: '900', color: '#09090B' },
+  coverLetter: { fontSize: 28, fontWeight: '900' },
   heroMeta: { flex: 1, gap: 4 },
   playlistTitle: { fontSize: 18, fontWeight: '900' },
   playlistDesc: { fontSize: 12, fontWeight: '600', lineHeight: 17 },

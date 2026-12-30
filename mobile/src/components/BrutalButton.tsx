@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, ViewStyle } from 'react-native';
 import { useSettingsStore } from '../store/useSettingsStore';
-import { brutalCardStyle } from '../theme/themes';
+import { cardStyle, pressTransform } from '../theme/themes';
 
 interface BrutalButtonProps {
   label: string;
@@ -24,22 +24,22 @@ export function BrutalButton({
 }: BrutalButtonProps) {
   const theme = useSettingsStore((s) => s.getTheme());
   const background = bgColor ?? theme.accentLime;
-  const fg = textColor ?? '#09090B';
+  const fg = textColor ?? theme.onAccent;
 
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
-        brutalCardStyle(theme),
+        cardStyle(theme),
         styles.btn,
         {
           backgroundColor: background,
-          borderColor: '#09090B',
+          borderColor: theme.accentBorderColor,
+          borderWidth: theme.accentBorderWidth,
+          borderRadius: theme.accentRadius,
           opacity: disabled ? 0.5 : 1,
-          transform: pressed
-            ? [{ translateX: 2 }, { translateY: 2 }]
-            : [{ translateX: 0 }, { translateY: 0 }],
+          transform: pressTransform(theme, pressed),
         },
         style,
       ]}

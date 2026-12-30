@@ -2,24 +2,30 @@ import React, { useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Check, LogOut, Palette, Server, UserCheck } from 'lucide-react-native';
+import { Check, LogOut, Moon, Palette, Server, Sun, UserCheck } from 'lucide-react-native';
 import { BrutalButton } from '../../src/components/BrutalButton';
 import { clearWebViewCookies } from '../../modules/yt-cookie-bridge';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import { useSettingsStore } from '../../src/store/useSettingsStore';
-import { BackgroundThemeId, brutalCardStyle, STRACK_THEMES } from '../../src/theme/themes';
+import {
+  cardStyle,
+  ColorMode,
+  resolveTheme,
+  STRACK_THEMES,
+  VISUAL_STYLES,
+  VisualStyleId,
+} from '../../src/theme/themes';
 
-const THEME_OPTIONS: { id: BackgroundThemeId; label: string; previewBg: string; previewBorder: string }[] = [
-  { id: 'black', label: 'Negro (Defecto)', previewBg: '#09090B', previewBorder: '#FAFAFA' },
-  { id: 'white', label: 'Blanco', previewBg: '#F4F3EC', previewBorder: '#09090B' },
-  { id: 'darkBlue', label: 'Azul Oscuro', previewBg: '#071024', previewBorder: '#38BDF8' },
+const MODE_OPTIONS: { id: ColorMode; label: string; icon: 'sun' | 'moon' }[] = [
+  { id: 'light', label: 'Claro', icon: 'sun' },
+  { id: 'dark', label: 'Oscuro', icon: 'moon' },
 ];
 
 export default function SettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { themeId, apiUrl, setThemeId, setApiUrl } = useSettingsStore();
-  const theme = STRACK_THEMES[themeId];
+  const { styleId, mode, apiUrl, setStyleId, setMode, setApiUrl } = useSettingsStore();
+  const theme = resolveTheme(styleId, mode);
   const { email, displayName, avatarUrl, accounts, activeAccountId, logout } = useAuthStore();
 
   const [draftApiUrl, setDraftApiUrl] = useState(apiUrl);
@@ -57,41 +63,49 @@ export default function SettingsScreen() {
       >
         <Text style={[styles.headerTitle, { color: theme.text }]}>AJUSTES DE STRACKTHAT</Text>
 
-        {/* Tema Neobrutalista */}
-        <View style={[brutalCardStyle(theme), styles.section, { backgroundColor: theme.surface }]}>
+        {/* Estilo visual */}
+        <View style={[cardStyle(theme), styles.section, { backgroundColor: theme.surface }]}>
           <View style={styles.sectionHead}>
             <Palette size={18} color={theme.accentLime} strokeWidth={2.5} />
-            <Text style={[styles.sectionTitle, { color: theme.text }]}>FONDO NEOBRUTALISTA</Text>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>ESTILO VISUAL</Text>
           </View>
 
-          <View style={styles.themeGrid}>
-            {THEME_OPTIONS.map((opt) => {
-              const selected = themeId === opt.id;
+          <View style={styles.styleGrid}>
+            {VISUAL_STYLES.map((opt) => {
+              const preview = STRACK_THEMES[`${opt.id}-${mode}`];
+              const selected = styleId === opt.id;
               return (
                 <Pressable
                   key={opt.id}
-                  onPress={() => setThemeId(opt.id)}
+                  onPress={() => setStyleId(opt.id as VisualStyleId)}
                   style={[
-                    styles.themeCard,
+                    styles.styleCard,
                     {
-                      backgroundColor: opt.previewBg,
-                      borderColor: selected ? theme.accentLime : opt.previewBorder,
-                      borderWidth: selected ? 3 : 1.5,
+                      backgroundColor: preview.bg,
+                      borderColor: selected ? theme.accentLime : preview.borderSoft,
+                      borderWidth: selected ? 2.5 : 1.5,
                     },
                   ]}
                 >
                   {selected ? (
                     <View style={[styles.checkBadge, { backgroundColor: theme.accentLime }]}>
-                      <Check size={12} color="#09090B" strokeWidth={3} />
+                      <Check size={12} color={theme.onAccent} strokeWidth={3} />
                     </View>
                   ) : null}
-                  <Text
+                  {/* Mini tarjeta de muestra con la estética del estilo */}
+                  <View
                     style={[
-                      styles.themeLabel,
-                      { color: opt.id === 'white' ? '#09090B' : '#FFFFFF' },
+                      styles.miniCard,
+                      cardStyle(preview),
+                      { shadowColor: preview.accentPink },
                     ]}
                   >
-                    {opt.label}
+                    <View style={[styles.miniAccent, { backgroundColor: preview.accentLime }]} />
+                    <View style={[styles.miniLine, { backgroundColor: preview.textMuted }]} />
+                  </View>
+                  <Text style={[styles.styleLabel, { color: preview.text }]}>{opt.label}</Text>
+                  <Text numberOfLines={2} style={[styles.styleDesc, { color: preview.textMuted }]}>
+                    {opt.description}
                   </Text>
                 </Pressable>
               );
@@ -99,8 +113,44 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        {/* Modo claro / oscuro */}
+        <View style={[cardStyle(theme), styles.section, { backgroundColor: theme.surface }]}>
+          <View style={styles.sectionHead}>
+            <Palette size={18} color={theme.accentCyan} strokeWidth={2.5} />
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>MODO DE COLOR</Text>
+          </View>
+
+          <View style={styles.modeRow}>
+            {MODE_OPTIONS.map((opt) => {
+              const selected = mode === opt.id;
+              const preview = STRACK_THEMES[`${styleId}-${opt.id}`];
+              return (
+                <Pressable
+                  key={opt.id}
+                  onPress={() => setMode(opt.id)}
+                  style={[
+                    styles.modeCard,
+                    {
+                      backgroundColor: preview.bg,
+                      borderColor: selected ? theme.accentLime : preview.borderSoft,
+                      borderWidth: selected ? 2.5 : 1.5,
+                    },
+                  ]}
+                >
+                  {opt.icon === 'sun' ? (
+                    <Sun size={18} color={preview.text} strokeWidth={2.5} />
+                  ) : (
+                    <Moon size={18} color={preview.text} strokeWidth={2.5} />
+                  )}
+                  <Text style={[styles.modeLabel, { color: preview.text }]}>{opt.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
         {/* Cuenta Google / YouTube Music */}
-        <View style={[brutalCardStyle(theme), styles.section, { backgroundColor: theme.surface }]}>
+        <View style={[cardStyle(theme), styles.section, { backgroundColor: theme.surface }]}>
           <View style={styles.sectionHead}>
             <UserCheck size={18} color={theme.accentCyan} strokeWidth={2.5} />
             <Text style={[styles.sectionTitle, { color: theme.text }]}>CUENTA GOOGLE & YT MUSIC</Text>
@@ -109,7 +159,10 @@ export default function SettingsScreen() {
           {email ? (
             <View style={styles.accountSummary}>
               {activeAvatar ? (
-                <Image source={{ uri: activeAvatar }} style={styles.accountAvatar} />
+                <Image
+                  source={{ uri: activeAvatar }}
+                  style={[styles.accountAvatar, { borderColor: theme.accentCyan }]}
+                />
               ) : null}
               <Text style={[styles.infoText, { color: theme.textMuted, flex: 1 }]}>
                 {`Conectado: ${activeName}\n${activeAccount?.handle || email}`}
@@ -133,14 +186,14 @@ export default function SettingsScreen() {
                 label="Cerrar sesión"
                 onPress={handleLogout}
                 bgColor={theme.accentPink}
-                icon={<LogOut size={16} color="#09090B" strokeWidth={2.5} />}
+                icon={<LogOut size={16} color={theme.onAccent} strokeWidth={2.5} />}
               />
             ) : null}
           </View>
         </View>
 
         {/* URL del Backend */}
-        <View style={[brutalCardStyle(theme), styles.section, { backgroundColor: theme.surface }]}>
+        <View style={[cardStyle(theme), styles.section, { backgroundColor: theme.surface }]}>
           <View style={styles.sectionHead}>
             <Server size={18} color={theme.accentPink} strokeWidth={2.5} />
             <Text style={[styles.sectionTitle, { color: theme.text }]}>SERVIDOR BACKEND</Text>
@@ -158,6 +211,7 @@ export default function SettingsScreen() {
               {
                 backgroundColor: theme.surfaceAlt,
                 borderColor: theme.borderSoft,
+                borderRadius: theme.accentRadius,
                 color: theme.text,
               },
             ]}
@@ -176,13 +230,14 @@ const styles = StyleSheet.create({
   section: { padding: 14, gap: 12 },
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sectionTitle: { fontSize: 13, fontWeight: '900', letterSpacing: 0.4 },
-  themeGrid: { flexDirection: 'row', gap: 10 },
-  themeCard: {
-    flex: 1,
-    height: 76,
-    borderRadius: 6,
-    padding: 8,
-    justifyContent: 'flex-end',
+  styleGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  styleCard: {
+    width: '47%',
+    flexGrow: 1,
+    minHeight: 128,
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
   },
   checkBadge: {
     position: 'absolute',
@@ -190,23 +245,42 @@ const styles = StyleSheet.create({
     right: 6,
     width: 20,
     height: 20,
-    borderRadius: 3,
+    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 1,
   },
-  themeLabel: { fontSize: 11, fontWeight: '900', textTransform: 'uppercase' },
+  miniCard: {
+    padding: 8,
+    gap: 5,
+    minHeight: 46,
+    justifyContent: 'center',
+  },
+  miniAccent: { height: 8, width: 34, borderRadius: 4 },
+  miniLine: { height: 4, width: '70%', borderRadius: 2, opacity: 0.6 },
+  styleLabel: { fontSize: 12, fontWeight: '900' },
+  styleDesc: { fontSize: 10, fontWeight: '600', lineHeight: 13 },
+  modeRow: { flexDirection: 'row', gap: 10 },
+  modeCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 52,
+    borderRadius: 10,
+  },
+  modeLabel: { fontSize: 13, fontWeight: '900' },
   accountSummary: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   accountAvatar: {
     width: 38,
     height: 38,
     borderRadius: 19,
     borderWidth: 1.5,
-    borderColor: '#00E5FF',
   },
   infoText: { fontSize: 12, fontWeight: '600', lineHeight: 18 },
   input: {
     borderWidth: 1.5,
-    borderRadius: 4,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13,

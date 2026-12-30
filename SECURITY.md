@@ -5,10 +5,10 @@
 Si encuentras una vulnerabilidad de seguridad, repórtala de forma privada al
 propietario del repositorio en lugar de abrir un issue público:
 
-- **Jandro-21** — contacto: `TODO: añadir email/dirección de contacto del propietario`
+- **Jandro-21** — contacto: https://github.com/Jandro-21; reportes sensibles vía GitHub Private Vulnerability Reporting si está habilitado.
 
 Incluye una descripción del problema, pasos para reproducirlo y el impacto
-estimado. Responderemos lo antes posible y coordinaremos el Divulgación
+estimado. Responderemos lo antes posible y coordinaremos la Divulgación
 Responsable antes de cualquier publicación.
 
 ## Modelo de autenticación
@@ -31,7 +31,7 @@ Responsable antes de cualquier publicación.
 | Variable | Obligatoria | Notas |
 | --- | --- | --- |
 | `SESSION_SECRET` | Sí | Secreto HMAC para los tokens de sesión. Configurar con `wrangler secret put SESSION_SECRET`. No debe versionarse ni quedar vacío. |
-| `GOOGLE_CLIENT_ID` | Recomendada | Cliente OAuth de Google usado para verificar el `aud` del idToken. |
+| `GOOGLE_CLIENT_ID` | Sí | Cliente OAuth de Google usado para verificar el `aud` del idToken; sin él se rechaza la autenticación. |
 | `ALLOWED_ORIGINS` | Recomendada | Orígenes permitidos por CORS (lista separada por comas). |
 
 ### Backend Ktor (`backend/`)
@@ -39,7 +39,7 @@ Responsable antes de cualquier publicación.
 | Variable | Obligatoria | Notas |
 | --- | --- | --- |
 | `SESSION_SECRET` | Sí | El arranque falla si no está definida. |
-| `GOOGLE_CLIENT_ID` | Recomendada | Cliente OAuth de Google para verificar el idToken. |
+| `GOOGLE_CLIENT_ID` | Sí | Cliente OAuth de Google para verificar el idToken; sin él se rechaza la autenticación. |
 | `ALLOWED_ORIGINS` | Recomendada | Orígenes permitidos por CORS. |
 
 ### Móvil (`mobile/`, Expo)

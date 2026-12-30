@@ -30,17 +30,12 @@ fun Route.swipeRoutes(
         }
 
         post("/action") {
-            val userId = call.optionalUserId(authService)
+            val userId = call.requireUserId(authService) ?: return@post
             val req = call.receive<SwipeActionRequest>()
-            if (req.videoId.isBlank()) {
-                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("videoId is required"))
+            if (!isValidVideoId(req.videoId)) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Invalid videoId"))
                 return@post
             }
-
-            // Ensure guest user row exists if calling unauthenticated in local dev
-            val effectiveUserId = if (userId == "guest-local-user") {
-                repo.upsertUser("guest@strackthat.app", "Strackthat Guest", null)
-            } else userId
 
             val track = req.track ?: TrackDto(
                 videoId = req.videoId,
@@ -49,12 +44,12 @@ fun Route.swipeRoutes(
                 thumbnailUrl = "https://i.ytimg.com/vi/${req.videoId}/hqdefault.jpg"
             )
 
-            repo.recordSwipe(effectiveUserId, req.direction, track)
+            repo.recordSwipe(userId, req.direction, track)
 
             val isMatch = req.direction == SwipeDirection.LEFT
             var syncedToYt = false
             if (isMatch) {
-                val session = repo.getActiveSession(effectiveUserId)
+                val session = repo.getActiveSession(userId)
                 syncedToYt = innerTube.likeTrack(req.videoId, session)
             }
 

@@ -34,10 +34,6 @@ export class D1Repository {
     return id;
   }
 
-  async ensureGuestUser(): Promise<string> {
-    return this.upsertUser('guest@strackthat.app', 'Strackthat Guest', null);
-  }
-
   async upsertAccounts(
     userId: string,
     accounts: MusicAccountOptionDto[],

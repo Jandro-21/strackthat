@@ -11,8 +11,61 @@ import {
   Track,
 } from '../types/music';
 
+/**
+ * Error tipado para respuestas 401: el cliente ya ha limpiado la sesión local
+ * (useAuthStore.logout()) y la UI debe invitar a iniciar sesión de nuevo con
+ * Google OAuth. Usa `instanceof AuthError` para distinguir "sesión expirada".
+ */
+export class AuthError extends Error {
+  readonly status = 401;
+  /** Mensaje crudo del backend, si lo había (para depuración). */
+  readonly detail?: string;
+
+  constructor(
+    message = 'Sesión expirada o no válida. Vuelve a iniciar sesión con Google.',
+    detail?: string
+  ) {
+    super(message);
+    this.name = 'AuthError';
+    this.detail = detail;
+  }
+}
+
+const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1']);
+
+/**
+ * Exige https:// para la URL del API salvo hosts locales de desarrollo,
+ * para no viajar con el Bearer token de sesión en texto claro por la red.
+ */
+function assertSecureApiUrl(baseUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new Error(`URL de API inválida: "${baseUrl}"`);
+  }
+  if (parsed.protocol !== 'https:' && !LOCAL_DEV_HOSTNAMES.has(parsed.hostname)) {
+    throw new Error(
+      `apiUrl debe usar https:// (salvo localhost/127.0.0.1 en desarrollo). Recibido: "${baseUrl}"`
+    );
+  }
+}
+
+function extractErrorMessage(text: string): string | undefined {
+  if (!text) return undefined;
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown; message?: unknown };
+    if (typeof parsed.error === 'string' && parsed.error) return parsed.error;
+    if (typeof parsed.message === 'string' && parsed.message) return parsed.message;
+  } catch {
+    // Respuesta no JSON: se usa el texto tal cual.
+  }
+  return text;
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const baseUrl = useSettingsStore.getState().apiUrl;
+  assertSecureApiUrl(baseUrl);
   const token = useAuthStore.getState().sessionToken;
 
   const headers: Record<string, string> = {
@@ -22,9 +75,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   };
 
   const res = await fetch(`${baseUrl}${path}`, { ...init, headers });
+  if (res.status === 401) {
+    // Manejo global de 401: sesión inválida/expirada → limpiar estado local
+    // (SecureStore + AsyncStorage) y lanzar un error tipado para la UI.
+    const errText = await res.text().catch(() => '');
+    await useAuthStore.getState().logout();
+    throw new AuthError(undefined, extractErrorMessage(errText));
+  }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(errText || `HTTP ${res.status}`);
+    throw new Error(extractErrorMessage(errText) || `HTTP ${res.status}`);
   }
   return (await res.json()) as T;
 }
@@ -64,6 +124,11 @@ export const strackthatApi = {
     });
   },
 
+  /**
+   * Vincula la cookie de YouTube Music a la sesión actual.
+   * El Bearer token se adjunta automáticamente desde el store (la sesión ya
+   * debe existir; el backend responde 401 si falta o no es válida).
+   */
   linkYtMusicCookie(
     cookie: string,
     accountId?: string,
@@ -72,8 +137,7 @@ export const strackthatApi = {
       dataSyncId?: string;
       authUser?: string;
       delegatedSessionId?: string;
-    },
-    sessionToken?: string
+    }
   ): Promise<{
     linked: boolean;
     email?: string;
@@ -84,7 +148,6 @@ export const strackthatApi = {
   }> {
     return request('/api/auth/ytmusic-cookie', {
       method: 'POST',
-      headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : undefined,
       body: JSON.stringify({ cookie, accountId, ...sessionMeta }),
     });
   },

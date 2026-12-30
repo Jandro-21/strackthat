@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -8,7 +8,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,9 +18,7 @@ import { WebView, WebViewMessageEvent, WebViewNavigation } from 'react-native-we
 const SafeWebView = WebView as unknown as React.ComponentType<any>;
 import {
   CheckCircle2,
-  ChevronDown,
   Globe,
-  KeyRound,
   LogIn,
   LogOut,
   RefreshCw,
@@ -110,43 +107,38 @@ const EXTRACT_SESSION_JS = `
 true;
 `;
 
+const prewarmLibrarySync = async () => {
+  await Promise.allSettled([
+    strackthatApi.getPlaylists(),
+    strackthatApi.getLikedTracks(),
+    strackthatApi.getDailyMixes(),
+  ]);
+};
+
+/**
+ * Botón de Google OAuth nativo: el ÚNICO camino permitido para crear sesión
+ * (el backend rechaza logins solo por email con 401).
+ *
+ * El hook `useAuthRequest` vive en el padre (`GoogleAuthModal`) para que el
+ * flujo WebView de vinculación de YT Music también pueda lanzar `promptAsync`
+ * cuando no hay sesión previa; aquí solo se dispara mediante `onPress`.
+ */
 function GoogleOAuthCard({
   theme,
   busy,
-  onOAuthSuccess,
+  disabled,
+  onPress,
 }: {
   theme: StrackTheme;
   busy: boolean;
-  onOAuthSuccess: (accessToken?: string, idToken?: string) => Promise<void>;
+  disabled: boolean;
+  onPress: () => void;
 }) {
-  const [request, response, promptAsync] = Google.useAuthRequest({
-    webClientId: GOOGLE_WEB_CLIENT_ID,
-    androidClientId: GOOGLE_ANDROID_CLIENT_ID,
-    iosClientId: GOOGLE_IOS_CLIENT_ID,
-    scopes: [
-      'openid',
-      'profile',
-      'email',
-      'https://www.googleapis.com/auth/youtube',
-      'https://www.googleapis.com/auth/youtube.force-ssl',
-    ],
-  });
-
-  useEffect(() => {
-    if (response?.type === 'success') {
-      const accessToken = response.authentication?.accessToken;
-      const idToken = response.authentication?.idToken;
-      if (accessToken || idToken) {
-        onOAuthSuccess(accessToken ?? undefined, idToken ?? undefined);
-      }
-    }
-  }, [response, onOAuthSuccess]);
-
   return (
     <BrutalButton
       label={busy ? 'Sincronizando OAuth...' : 'Google OAuth directo'}
-      onPress={() => promptAsync()}
-      disabled={!request || busy}
+      onPress={onPress}
+      disabled={disabled || busy}
       bgColor={theme.accentCyan}
       icon={<ShieldCheck size={18} color="#0A0A0A" strokeWidth={2.5} />}
     />
@@ -156,24 +148,49 @@ function GoogleOAuthCard({
 export default function GoogleAuthModal() {
   const router = useRouter();
   const theme = useSettingsStore((s) => s.getTheme());
-  const { email, displayName, avatarUrl, accounts, activeAccountId, setAuth, setAccounts, logout } =
-    useAuthStore();
+  const {
+    email,
+    displayName,
+    avatarUrl,
+    accounts,
+    activeAccountId,
+    setAuth,
+    setAccounts,
+    updateProfile,
+    logout,
+  } = useAuthStore();
 
   const webViewRef = useRef<{ injectJavaScript: (js: string) => void } | null>(null);
   const [showWebLogin, setShowWebLogin] = useState(false);
-  const [showLocalFallback, setShowLocalFallback] = useState(false);
   const [webUrl, setWebUrl] = useState(YT_MUSIC_LOGIN_URL);
-  const [demoEmail, setDemoEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const capturedRef = useRef(false);
+  // Si el usuario pidió vincular YT Music sin sesión, se lanza Google OAuth
+  // primero y el WebView se abre automáticamente tras el éxito.
+  const pendingWebLoginRef = useRef(false);
 
-  const prewarmLibrarySync = async () => {
-    await Promise.allSettled([
-      strackthatApi.getPlaylists(),
-      strackthatApi.getLikedTracks(),
-      strackthatApi.getDailyMixes(),
-    ]);
-  };
+  // Google OAuth nativo: única fuente de creación de sesiones.
+  const [request, response, promptAsync] = Google.useAuthRequest({
+    webClientId: GOOGLE_WEB_CLIENT_ID,
+    androidClientId: GOOGLE_ANDROID_CLIENT_ID,
+    iosClientId: GOOGLE_IOS_CLIENT_ID,
+    scopes: [
+      // openid + profile + email: necesarios para que Google devuelva el
+      // idToken con la identidad del usuario (email, nombre, avatar). El
+      // backend lo verifica con tokeninfo de Google para crear la sesión;
+      // sin idToken no hay login posible.
+      'openid',
+      'profile',
+      'email',
+      // youtube: acceso a la YouTube Data API para crear y gestionar
+      // playlists (exportar playlists de Strackthat a YouTube Music).
+      'https://www.googleapis.com/auth/youtube',
+      // youtube.force-ssl: equivale a `youtube` pero exige TLS en cada
+      // petición; es el scope bajo el que el worker hace escrituras en
+      // nombre del usuario (dar likes, modificar playlists).
+      'https://www.googleapis.com/auth/youtube.force-ssl',
+    ],
+  });
 
   const completeSessionFromWeb = async (payload: {
     cookie?: string;
@@ -185,6 +202,17 @@ export default function GoogleAuthModal() {
     email?: string;
     avatarUrl?: string | null;
   }) => {
+    // El flujo WebView exige una sesión previa creada con Google OAuth:
+    // nunca se crea sesión desde la cookie de YT Music.
+    if (!useAuthStore.getState().sessionToken) {
+      setShowWebLogin(false);
+      Alert.alert(
+        'Sesión requerida',
+        'Inicia sesión con Google OAuth antes de vincular YouTube Music.'
+      );
+      return;
+    }
+
     if (capturedRef.current) return;
     capturedRef.current = true;
     setBusy(true);
@@ -199,43 +227,30 @@ export default function GoogleAuthModal() {
         return;
       }
 
-      const safeEmail =
-        payload.email && payload.email.includes('@')
-          ? payload.email
-          : `${(payload.displayName || 'cuenta').toLowerCase().replace(/[^a-z0-9]/g, '') || 'cuenta'}@ytmusic.strackthat.app`;
-
-      const initialAuth = await strackthatApi.authWithGoogle({
-        email: safeEmail,
-        displayName: payload.displayName || undefined,
-        avatarUrl: payload.avatarUrl ?? undefined,
-      });
-
+      // Bearer token adjunto automáticamente desde el store por client.ts.
+      const state = useAuthStore.getState();
       const linkRes = await strackthatApi.linkYtMusicCookie(
         fullCookie,
-        initialAuth.activeAccountId ?? undefined,
+        state.activeAccountId ?? undefined,
         {
           visitorData: payload.visitorData || undefined,
           dataSyncId: payload.dataSyncId || undefined,
           authUser: payload.authUser || '0',
           delegatedSessionId: payload.delegatedSessionId || undefined,
-        },
-        initialAuth.sessionToken
+        }
       );
 
-      const finalAccounts = (linkRes.accounts ?? initialAuth.accounts).map((acc) =>
-        acc.accountId === (linkRes.activeAccountId ?? initialAuth.activeAccountId)
-          ? { ...acc, hasInnerTubeSession: true }
-          : acc
+      const linkedAccountId = linkRes.activeAccountId ?? state.activeAccountId;
+      const finalAccounts = (linkRes.accounts ?? state.accounts).map((acc) =>
+        acc.accountId === linkedAccountId ? { ...acc, hasInnerTubeSession: true } : acc
       );
 
-      await setAuth({
-        sessionToken: initialAuth.sessionToken,
-        userId: initialAuth.userId,
-        email: linkRes.email || initialAuth.email,
-        displayName: linkRes.displayName || initialAuth.displayName,
-        avatarUrl: linkRes.avatarUrl ?? initialAuth.avatarUrl ?? payload.avatarUrl ?? null,
+      await updateProfile({
+        email: linkRes.email ?? undefined,
+        displayName: linkRes.displayName ?? undefined,
+        avatarUrl: linkRes.avatarUrl,
         accounts: finalAccounts,
-        activeAccountId: linkRes.activeAccountId ?? initialAuth.activeAccountId,
+        activeAccountId: linkedAccountId,
       });
 
       await prewarmLibrarySync();
@@ -280,39 +295,53 @@ export default function GoogleAuthModal() {
     }
   };
 
-  const handleOAuthSuccess = async (accessToken?: string, idToken?: string) => {
-    setBusy(true);
-    try {
-      const auth = await strackthatApi.authWithGoogle({ accessToken, idToken });
-      await setAuth(auth);
-      await prewarmLibrarySync();
-      router.back();
-    } catch (err) {
-      Alert.alert(
-        'Error de OAuth',
-        err instanceof Error ? err.message : 'No se pudo autenticar con Google OAuth'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleOAuthSuccess = useCallback(
+    async (accessToken?: string, idToken?: string) => {
+      setBusy(true);
+      try {
+        const auth = await strackthatApi.authWithGoogle({ accessToken, idToken });
+        await setAuth(auth);
+        await prewarmLibrarySync();
+        if (pendingWebLoginRef.current) {
+          // Se lanzó OAuth para poder vincular YT Music: abrir el WebView ahora
+          // que ya existe una sesión autenticada.
+          pendingWebLoginRef.current = false;
+          capturedRef.current = false;
+          setWebUrl(YT_MUSIC_LOGIN_URL);
+          setShowWebLogin(true);
+        } else {
+          router.back();
+        }
+      } catch (err) {
+        pendingWebLoginRef.current = false;
+        Alert.alert(
+          'Error de OAuth',
+          err instanceof Error ? err.message : 'No se pudo autenticar con Google OAuth'
+        );
+      } finally {
+        setBusy(false);
+      }
+    },
+    [router, setAuth]
+  );
 
-  const handleLocalLogin = async () => {
-    setBusy(true);
-    try {
-      const cleanEmail = demoEmail.trim() || 'jandro@strackthat.app';
-      const auth = await strackthatApi.authWithGoogle({
-        email: cleanEmail,
-        displayName: cleanEmail.split('@')[0],
-      });
-      await setAuth(auth);
-      router.back();
-    } catch (err) {
-      Alert.alert('Error', err instanceof Error ? err.message : 'Error al conectar');
-    } finally {
-      setBusy(false);
+  const handledResponseRef = useRef<typeof response>(null);
+
+  useEffect(() => {
+    if (!response) return;
+    if (response.type !== 'success') {
+      // OAuth cancelado, descartado o con error: no queda vinculación pendiente.
+      pendingWebLoginRef.current = false;
+      return;
     }
-  };
+    if (handledResponseRef.current === response) return;
+    handledResponseRef.current = response;
+    const accessToken = response.authentication?.accessToken;
+    const idToken = response.authentication?.idToken;
+    if (accessToken || idToken) {
+      void handleOAuthSuccess(accessToken ?? undefined, idToken ?? undefined);
+    }
+  }, [response, handleOAuthSuccess]);
 
   const handlePickAccount = async (accountId: string) => {
     setBusy(true);
@@ -340,6 +369,38 @@ export default function GoogleAuthModal() {
         },
       },
     ]);
+  };
+
+  const openWebLogin = () => {
+    capturedRef.current = false;
+    setWebUrl(YT_MUSIC_LOGIN_URL);
+    setShowWebLogin(true);
+  };
+
+  /**
+   * "Elegir cuenta con Google": el WebView de vinculación exige sesión previa.
+   * Sin sessionToken se lanza Google OAuth (promptAsync) primero y el WebView
+   * se abre solo tras el éxito; si no hay OAuth nativo configurado, se pide
+   * expresamente autenticarse primero.
+   */
+  const handleWebLoginPress = () => {
+    if (busy) return;
+    if (useAuthStore.getState().sessionToken) {
+      openWebLogin();
+      return;
+    }
+    if (HAS_NATIVE_GOOGLE_OAUTH && request) {
+      pendingWebLoginRef.current = true;
+      void promptAsync();
+      return;
+    }
+    Alert.alert(
+      'Inicia sesión con Google primero',
+      'Vincular YouTube Music requiere una sesión creada con Google OAuth. ' +
+        'Configura los client IDs de Google (EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID, ' +
+        'EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID o EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID) ' +
+        'para habilitar el inicio de sesión.'
+    );
   };
 
   const activeAccount = accounts.find((a) => a.accountId === activeAccountId);
@@ -485,18 +546,21 @@ export default function GoogleAuthModal() {
                   ? 'Elegir otra cuenta Google'
                   : 'Elegir cuenta con Google'
             }
-            onPress={() => {
-              capturedRef.current = false;
-              setWebUrl(YT_MUSIC_LOGIN_URL);
-              setShowWebLogin(true);
-            }}
+            onPress={handleWebLoginPress}
             disabled={busy}
             bgColor={theme.accentLime}
             icon={<LogIn size={18} color="#0A0A0A" strokeWidth={2.5} />}
           />
 
           {HAS_NATIVE_GOOGLE_OAUTH ? (
-            <GoogleOAuthCard theme={theme} busy={busy} onOAuthSuccess={handleOAuthSuccess} />
+            <GoogleOAuthCard
+              theme={theme}
+              busy={busy}
+              disabled={!request}
+              onPress={() => {
+                void promptAsync();
+              }}
+            />
           ) : null}
 
           {email ? (
@@ -510,44 +574,6 @@ export default function GoogleAuthModal() {
           ) : null}
         </View>
 
-        {/* Opción secundaria discreta sin Google */}
-        <Pressable
-          onPress={() => setShowLocalFallback((v) => !v)}
-          style={[styles.secondaryToggle, { borderColor: theme.borderSoft }]}
-        >
-          <KeyRound size={14} color={theme.textMuted} strokeWidth={2.2} />
-          <Text style={[styles.secondaryToggleText, { color: theme.textMuted }]}>
-            Entrar con perfil local (sin YouTube Music)
-          </Text>
-          <ChevronDown size={15} color={theme.textMuted} strokeWidth={2.2} />
-        </Pressable>
-
-        {showLocalFallback ? (
-          <View style={[brutalCardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
-            <TextInput
-              value={demoEmail}
-              onChangeText={setDemoEmail}
-              placeholder="tu.correo@gmail.com"
-              placeholderTextColor={theme.textMuted}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              style={[
-                styles.input,
-                {
-                  backgroundColor: theme.surfaceAlt,
-                  borderColor: theme.borderSoft,
-                  color: theme.text,
-                },
-              ]}
-            />
-            <BrutalButton
-              label="Usar perfil local"
-              onPress={handleLocalLogin}
-              bgColor={theme.accentCyan}
-              disabled={busy}
-            />
-          </View>
-        ) : null}
       </ScrollView>
 
       {/* Modal WebView de Google AccountChooser -> YouTube Music */}
@@ -671,14 +697,6 @@ const styles = StyleSheet.create({
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   cardTitle: { fontSize: 14, fontWeight: '900', textTransform: 'uppercase', flex: 1 },
   desc: { fontSize: 12, fontWeight: '600', lineHeight: 18 },
-  input: {
-    borderWidth: 1.5,
-    borderRadius: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    fontSize: 14,
-    fontWeight: '700',
-  },
   accountRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -709,19 +727,6 @@ const styles = StyleSheet.create({
   },
   accountName: { fontSize: 14, fontWeight: '900' },
   accountHandle: { fontSize: 12, fontWeight: '600' },
-  secondaryToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderRadius: 4,
-  },
-  secondaryToggleText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   webHeader: {
     flexDirection: 'row',
     alignItems: 'center',

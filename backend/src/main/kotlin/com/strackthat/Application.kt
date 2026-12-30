@@ -8,6 +8,7 @@ import com.strackthat.model.ApiErrorDto
 import com.strackthat.routes.*
 import com.strackthat.service.AuthService
 import com.strackthat.service.RecommendationService
+import io.ktor.client.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.application.*
@@ -29,12 +30,24 @@ fun main() {
     }.start(wait = true)
 }
 
-fun Application.strackthatModule(config: AppConfig = AppConfig()) {
+/** Comma-separated CORS origin allowlist from the ALLOWED_ORIGINS environment variable. */
+internal fun allowedOriginsFromEnv(): List<String> =
+    System.getenv("ALLOWED_ORIGINS")
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
+
+fun Application.strackthatModule(
+    config: AppConfig = AppConfig(),
+    authHttpClient: HttpClient? = null
+) {
     DatabaseFactory.init(config.databaseUrl)
 
     val repo = MusicRepository()
     val innerTube = InnerTubeClient()
-    val authService = AuthService(config, repo, innerTube.httpClient)
+    // authHttpClient is injectable for tests (mock Google tokeninfo); production uses the shared client.
+    val authService = AuthService(config, repo, authHttpClient ?: innerTube.httpClient)
     val recommendations = RecommendationService(innerTube, repo)
 
     install(ContentNegotiation) {
@@ -48,7 +61,11 @@ fun Application.strackthatModule(config: AppConfig = AppConfig()) {
     }
 
     install(CORS) {
-        anyHost()
+        // Origin allowlist from ALLOWED_ORIGINS (comma-separated full origins,
+        // e.g. "https://app.strackthat.app,http://localhost:8081"). When the env var
+        // is missing or blank, no origin is allowed: cross-origin access is denied.
+        val allowedOrigins = allowedOriginsFromEnv().toSet()
+        allowOrigins { origin -> origin in allowedOrigins }
         allowHeader(HttpHeaders.ContentType)
         allowHeader(HttpHeaders.Authorization)
         allowHeader(HttpHeaders.Range)
@@ -67,10 +84,12 @@ fun Application.strackthatModule(config: AppConfig = AppConfig()) {
 
     install(StatusPages) {
         exception<Throwable> { call, cause ->
+            // The cause is logged server-side only; clients receive a generic
+            // error without internal details (no information disclosure).
             call.application.environment.log.error("Unhandled error", cause)
             call.respond(
                 HttpStatusCode.InternalServerError,
-                ApiErrorDto("Internal server error", cause.message)
+                ApiErrorDto("Internal server error")
             )
         }
     }

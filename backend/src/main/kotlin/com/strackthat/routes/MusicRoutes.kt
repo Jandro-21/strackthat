@@ -54,23 +54,24 @@ fun Route.musicRoutes(
         }
 
         post("/like") {
-            val userId = call.optionalUserId(authService)
+            val userId = call.requireUserId(authService) ?: return@post
             val track = call.receive<TrackDto>()
-            val effectiveUserId = if (userId == "guest-local-user") {
-                repo.upsertUser("guest@strackthat.local", "Guest", null)
-            } else userId
-            repo.recordSwipe(effectiveUserId, com.strackthat.model.SwipeDirection.LEFT, track)
-            val session = repo.getActiveSession(effectiveUserId)
+            if (!isValidVideoId(track.videoId)) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Invalid videoId"))
+                return@post
+            }
+            repo.recordSwipe(userId, com.strackthat.model.SwipeDirection.LEFT, track)
+            val session = repo.getActiveSession(userId)
             val synced = innerTube.likeTrack(track.videoId, session)
             call.respond(mapOf("liked" to true, "syncedToYtMusic" to synced))
         }
 
         post("/unlike") {
-            val userId = call.optionalUserId(authService)
+            val userId = call.requireUserId(authService) ?: return@post
             val body = runCatching { call.receive<Map<String, String>>() }.getOrDefault(emptyMap())
             val videoId = body["videoId"]?.trim().orEmpty()
-            if (videoId.isBlank()) {
-                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("videoId is required"))
+            if (!isValidVideoId(videoId)) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Invalid videoId"))
                 return@post
             }
             repo.unlikeTrack(userId, videoId)
@@ -80,15 +81,23 @@ fun Route.musicRoutes(
         }
 
         post("/history") {
-            val userId = call.optionalUserId(authService)
+            val userId = call.requireUserId(authService) ?: return@post
             val track = call.receive<TrackDto>()
-            repo.upsertUser("guest@strackthat.local", "Guest", null).takeIf { userId == "guest-local-user" }
+            if (!isValidVideoId(track.videoId)) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Invalid videoId"))
+                return@post
+            }
             runCatching { repo.recordPlay(userId, track) }
             call.respond(HttpStatusCode.Accepted, mapOf("recorded" to true))
         }
 
         get("/stream/{videoId}") {
-            val videoId = call.parameters["videoId"] ?: return@get
+            val rawVideoId = call.parameters["videoId"]
+            if (!isValidVideoId(rawVideoId)) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Invalid videoId"))
+                return@get
+            }
+            val videoId = requireNotNull(rawVideoId)
             val userId = call.optionalUserId(authService)
             val session = repo.getActiveSession(userId)
             val resolved = innerTube.resolveAudioStream(videoId, session)
@@ -100,7 +109,6 @@ fun Route.musicRoutes(
                 PlaybackStreamDto(
                     videoId = videoId,
                     proxyStreamUrl = "/api/stream/audio/$videoId",
-                    directStreamUrl = resolved.url,
                     mimeType = resolved.mimeType,
                     durationMs = resolved.durationMs,
                     bitrate = resolved.bitrate

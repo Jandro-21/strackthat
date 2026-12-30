@@ -5,17 +5,36 @@ import com.strackthat.model.ApiErrorDto
 import com.strackthat.model.GoogleAuthRequest
 import com.strackthat.model.LinkCookieRequest
 import com.strackthat.model.SelectAccountRequest
+import com.strackthat.service.AuthFailureException
 import com.strackthat.service.AuthService
 import io.ktor.http.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 
+/** Canonical YouTube video id: exactly 11 URL-safe characters. */
+private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+
+/** True when [videoId] is a well-formed YouTube video id. */
+fun isValidVideoId(videoId: String?): Boolean = videoId != null && VIDEO_ID_REGEX.matches(videoId)
+
 fun Route.authRoutes(authService: AuthService, repo: MusicRepository) {
     route("/api/auth") {
         post("/google") {
+            if (!authService.isGoogleVerificationConfigured()) {
+                call.respond(
+                    HttpStatusCode.ServiceUnavailable,
+                    ApiErrorDto("Google verification not configured")
+                )
+                return@post
+            }
             val req = call.receive<GoogleAuthRequest>()
-            val response = authService.authenticateWithGoogle(req)
+            val response = try {
+                authService.authenticateWithGoogle(req)
+            } catch (e: AuthFailureException) {
+                call.respond(HttpStatusCode.Unauthorized, ApiErrorDto("Missing or invalid idToken"))
+                return@post
+            }
             call.respond(HttpStatusCode.OK, response)
         }
 
@@ -70,11 +89,15 @@ fun Route.authRoutes(authService: AuthService, repo: MusicRepository) {
     }
 }
 
-fun io.ktor.server.application.ApplicationCall.optionalUserId(authService: AuthService): String {
-    val header = request.headers[HttpHeaders.Authorization]
-    return authService.verifySessionToken(header) ?: "guest-local-user"
+/**
+ * Resolves the userId from a valid Bearer session token, or null for anonymous callers.
+ * There is no guest fallback: anonymous requests get no user and no personalization.
+ */
+fun io.ktor.server.application.ApplicationCall.optionalUserId(authService: AuthService): String? {
+    return authService.verifySessionToken(request.headers[HttpHeaders.Authorization])
 }
 
+/** Requires a valid Bearer session token; responds 401 and returns null otherwise. */
 suspend fun io.ktor.server.application.ApplicationCall.requireUserId(authService: AuthService): String? {
     val uid = authService.verifySessionToken(request.headers[HttpHeaders.Authorization])
     if (uid == null) {

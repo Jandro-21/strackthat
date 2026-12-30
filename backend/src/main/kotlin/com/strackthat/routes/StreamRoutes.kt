@@ -22,6 +22,9 @@ private data class CachedStreamUrl(
 /**
  * Proxies audio streams extracted by Metrolist's InnerTubeExtractor with HTTP Range passthrough
  * so Expo's audio player can seek directly to random 15-second Swipe preview offsets.
+ *
+ * The stream cache is keyed by (userId, videoId): a resolution performed with one user's
+ * YT Music session (URL + auth headers) must never be served to another user.
  */
 fun Route.streamRoutes(
     innerTube: InnerTubeClient,
@@ -32,15 +35,17 @@ fun Route.streamRoutes(
 
     route("/api/stream") {
         get("/audio/{videoId}") {
-            val videoId = call.parameters["videoId"]
-            if (videoId.isNullOrBlank()) {
-                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Missing videoId"))
+            val rawVideoId = call.parameters["videoId"]
+            if (!isValidVideoId(rawVideoId)) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorDto("Invalid videoId"))
                 return@get
             }
+            val videoId = requireNotNull(rawVideoId)
 
             val userId = call.optionalUserId(authService)
+            val cacheKey = "${userId ?: "anonymous"}:$videoId"
             val now = System.currentTimeMillis()
-            val cached = streamCache[videoId]?.takeIf { it.expiresAtMs > now }
+            val cached = streamCache[cacheKey]?.takeIf { it.expiresAtMs > now }
                 ?: run {
                     val session = repo.getActiveSession(userId)
                     val resolved = innerTube.resolveAudioStream(videoId, session)
@@ -53,7 +58,7 @@ fun Route.streamRoutes(
                         mimeType = resolved.mimeType,
                         headers = resolved.headers,
                         expiresAtMs = now + 15 * 60 * 1000L
-                    ).also { streamCache[videoId] = it }
+                    ).also { streamCache[cacheKey] = it }
                 }
 
             val rangeHeader = call.request.headers[HttpHeaders.Range]

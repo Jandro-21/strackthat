@@ -28,7 +28,7 @@ import { audioEngine } from '../../src/audio/AudioEngine';
 import { BrutalButton } from '../../src/components/BrutalButton';
 import { usePlayerStore } from '../../src/store/usePlayerStore';
 import { useSettingsStore } from '../../src/store/useSettingsStore';
-import { brutalCardStyle } from '../../src/theme/themes';
+import { cardStyle } from '../../src/theme/themes';
 import { SwipeCandidate, SwipeDirection } from '../../src/types/music';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -233,9 +233,18 @@ export default function SwipeScreen() {
         </View>
         <Pressable
           onPress={() => loadDeck(selectedGenre)}
-          style={[brutalCardStyle(theme), styles.iconSquare, { backgroundColor: theme.accentYellow }]}
+          style={[
+            cardStyle(theme),
+            styles.iconSquare,
+            {
+              backgroundColor: theme.accentYellow,
+              borderColor: theme.accentBorderColor,
+              borderWidth: theme.accentBorderWidth,
+              borderRadius: theme.accentRadius,
+            },
+          ]}
         >
-          <RefreshCw size={17} color="#09090B" strokeWidth={2.5} />
+          <RefreshCw size={17} color={theme.onAccent} strokeWidth={2.5} />
         </Pressable>
       </View>
 
@@ -255,11 +264,13 @@ export default function SwipeScreen() {
                   styles.chip,
                   {
                     backgroundColor: active ? theme.accentLime : theme.surface,
-                    borderColor: active ? '#09090B' : theme.borderSoft,
+                    borderColor: active ? theme.accentBorderColor : theme.borderSoft,
+                    borderWidth: active ? theme.accentBorderWidth : 1.5,
+                    borderRadius: theme.accentRadius,
                   },
                 ]}
               >
-                <Text style={[styles.chipText, { color: active ? '#09090B' : theme.text }]}>
+                <Text style={[styles.chipText, { color: active ? theme.onAccent : theme.text }]}>
                   {genre}
                 </Text>
               </Pressable>
@@ -269,9 +280,19 @@ export default function SwipeScreen() {
       </View>
 
       {matchBanner ? (
-        <View style={[styles.matchToast, { backgroundColor: theme.accentLime }]}>
-          <Sparkles size={15} color="#09090B" strokeWidth={2.5} />
-          <Text numberOfLines={1} style={styles.matchToastText}>
+        <View
+          style={[
+            styles.matchToast,
+            {
+              backgroundColor: theme.accentLime,
+              borderColor: theme.accentBorderColor,
+              borderWidth: theme.accentBorderWidth,
+              borderRadius: theme.accentRadius,
+            },
+          ]}
+        >
+          <Sparkles size={15} color={theme.onAccent} strokeWidth={2.5} />
+          <Text numberOfLines={1} style={[styles.matchToastText, { color: theme.onAccent }]}>
             {matchBanner}
           </Text>
         </View>
@@ -286,7 +307,7 @@ export default function SwipeScreen() {
             </Text>
           </View>
         ) : !currentCandidate ? (
-          <View style={[brutalCardStyle(theme), styles.emptyCard, { backgroundColor: theme.surface }]}>
+          <View style={[cardStyle(theme), styles.emptyCard, { backgroundColor: theme.surface }]}>
             <Text style={[styles.emptyTitle, { color: theme.text }]}>
               Sin más canciones en la pila
             </Text>
@@ -298,7 +319,7 @@ export default function SwipeScreen() {
               <View
                 pointerEvents="none"
                 style={[
-                  brutalCardStyle(theme, theme.borderSoft),
+                  cardStyle(theme, theme.borderSoft),
                   styles.peekCard,
                   { backgroundColor: theme.surfaceAlt },
                 ]}
@@ -310,7 +331,7 @@ export default function SwipeScreen() {
             <GestureDetector gesture={panGesture}>
               <Animated.View
                 style={[
-                  brutalCardStyle(theme, theme.accentCyan),
+                  cardStyle(theme, theme.accentCyan),
                   styles.card,
                   { backgroundColor: theme.surface },
                   cardAnimatedStyle,
@@ -321,11 +342,16 @@ export default function SwipeScreen() {
                   style={[
                     styles.stamp,
                     styles.stampLeft,
-                    { backgroundColor: theme.accentLime },
+                    {
+                      backgroundColor: theme.accentLime,
+                      borderColor: theme.accentBorderColor,
+                      borderWidth: theme.accentBorderWidth,
+                      borderRadius: theme.accentRadius,
+                    },
                     matchOverlayStyle,
                   ]}
                 >
-                  <Text style={styles.stampText}>MATCH!</Text>
+                  <Text style={[styles.stampText, { color: theme.onAccent }]}>MATCH!</Text>
                 </Animated.View>
 
                 <Animated.View
@@ -333,21 +359,39 @@ export default function SwipeScreen() {
                   style={[
                     styles.stamp,
                     styles.stampRight,
-                    { backgroundColor: theme.accentPink },
+                    {
+                      backgroundColor: theme.accentPink,
+                      borderColor: theme.accentBorderColor,
+                      borderWidth: theme.accentBorderWidth,
+                      borderRadius: theme.accentRadius,
+                    },
                     skipOverlayStyle,
                   ]}
                 >
-                  <Text style={styles.stampText}>SKIP</Text>
+                  <Text style={[styles.stampText, { color: theme.onAccent }]}>SKIP</Text>
                 </Animated.View>
 
                 <View style={styles.artFrame}>
                   <Image
                     source={{ uri: currentCandidate.track.thumbnailUrl }}
-                    style={[styles.coverArt, { borderColor: theme.borderSoft }]}
+                    style={[
+                      styles.coverArt,
+                      { borderColor: theme.borderSoft, borderRadius: theme.coverRadius },
+                    ]}
                   />
-                  <View style={[styles.previewBadge, { backgroundColor: theme.accentCyan }]}>
-                    <Volume2 size={12} color="#09090B" strokeWidth={2.5} />
-                    <Text style={styles.tagText}>
+                  <View
+                    style={[
+                      styles.previewBadge,
+                      {
+                        backgroundColor: theme.accentCyan,
+                        borderColor: theme.accentBorderColor,
+                        borderWidth: theme.accentBorderWidth,
+                        borderRadius: theme.accentRadius,
+                      },
+                    ]}
+                  >
+                    <Volume2 size={12} color={theme.onAccent} strokeWidth={2.5} />
+                    <Text style={[styles.tagText, { color: theme.onAccent }]}>
                       {formatMs(currentCandidate.previewStartMs)} • 15S
                     </Text>
                   </View>
@@ -355,8 +399,18 @@ export default function SwipeScreen() {
 
                 <View style={styles.cardBody}>
                   <View style={styles.badgeRow}>
-                    <View style={[styles.tagPill, { backgroundColor: theme.accentYellow }]}>
-                      <Text style={styles.tagText}>
+                    <View
+                      style={[
+                        styles.tagPill,
+                        {
+                          backgroundColor: theme.accentYellow,
+                          borderColor: theme.accentBorderColor,
+                          borderWidth: theme.accentBorderWidth,
+                          borderRadius: theme.accentRadius,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.tagText, { color: theme.onAccent }]}>
                         {currentCandidate.track.genre || 'Descubrimiento'}
                       </Text>
                     </View>
@@ -402,13 +456,18 @@ export default function SwipeScreen() {
           onPress={() => triggerButtonSwipe('LEFT')}
           disabled={!currentCandidate}
           style={[
-            brutalCardStyle(theme),
+            cardStyle(theme),
             styles.circleAction,
-            { backgroundColor: theme.accentLime, borderColor: '#09090B', opacity: currentCandidate ? 1 : 0.4 },
+            {
+              backgroundColor: theme.accentLime,
+              borderColor: theme.accentBorderColor,
+              borderWidth: theme.accentBorderWidth,
+              opacity: currentCandidate ? 1 : 0.4,
+            },
           ]}
         >
-          <Heart size={24} color="#09090B" fill="#09090B" strokeWidth={2.5} />
-          <Text style={styles.actionHint}>MATCH</Text>
+          <Heart size={24} color={theme.onAccent} fill={theme.onAccent} strokeWidth={2.5} />
+          <Text style={[styles.actionHint, { color: theme.onAccent }]}>MATCH</Text>
         </Pressable>
 
         <Pressable
@@ -418,15 +477,20 @@ export default function SwipeScreen() {
           }}
           disabled={!currentCandidate}
           style={[
-            brutalCardStyle(theme),
+            cardStyle(theme),
             styles.pauseAction,
-            { backgroundColor: theme.accentYellow, borderColor: '#09090B', opacity: currentCandidate ? 1 : 0.4 },
+            {
+              backgroundColor: theme.accentYellow,
+              borderColor: theme.accentBorderColor,
+              borderWidth: theme.accentBorderWidth,
+              opacity: currentCandidate ? 1 : 0.4,
+            },
           ]}
         >
           {previewPlaying ? (
-            <Pause size={21} color="#09090B" strokeWidth={2.5} />
+            <Pause size={21} color={theme.onAccent} strokeWidth={2.5} />
           ) : (
-            <Play size={21} color="#09090B" fill="#09090B" strokeWidth={2.5} />
+            <Play size={21} color={theme.onAccent} fill={theme.onAccent} strokeWidth={2.5} />
           )}
         </Pressable>
 
@@ -434,13 +498,18 @@ export default function SwipeScreen() {
           onPress={() => triggerButtonSwipe('RIGHT')}
           disabled={!currentCandidate}
           style={[
-            brutalCardStyle(theme),
+            cardStyle(theme),
             styles.circleAction,
-            { backgroundColor: theme.accentPink, borderColor: '#09090B', opacity: currentCandidate ? 1 : 0.4 },
+            {
+              backgroundColor: theme.accentPink,
+              borderColor: theme.accentBorderColor,
+              borderWidth: theme.accentBorderWidth,
+              opacity: currentCandidate ? 1 : 0.4,
+            },
           ]}
         >
-          <X size={24} color="#09090B" strokeWidth={3} />
-          <Text style={styles.actionHint}>SKIP</Text>
+          <X size={24} color={theme.onAccent} strokeWidth={3} />
+          <Text style={[styles.actionHint, { color: theme.onAccent }]}>SKIP</Text>
         </Pressable>
       </View>
     </SafeAreaView>
@@ -471,11 +540,8 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     paddingVertical: 7,
     paddingHorizontal: 10,
-    borderWidth: 2,
-    borderColor: '#09090B',
-    borderRadius: 4,
   },
-  matchToastText: { color: '#09090B', fontWeight: '900', fontSize: 11, textTransform: 'uppercase' },
+  matchToastText: { fontWeight: '900', fontSize: 11, textTransform: 'uppercase' },
   deckArea: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
   stackWrap: { width: '100%', maxWidth: 360, alignItems: 'center', justifyContent: 'center' },
   peekCard: {
@@ -492,7 +558,7 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 16, fontWeight: '900' },
   card: { width: '100%', padding: 12, gap: 10 },
   artFrame: { position: 'relative' },
-  coverArt: { width: '100%', aspectRatio: 1.32, borderWidth: 1.5, borderRadius: 4 },
+  coverArt: { width: '100%', aspectRatio: 1.32, borderWidth: 1.5 },
   previewBadge: {
     position: 'absolute',
     bottom: 8,
@@ -502,9 +568,6 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderWidth: 1.5,
-    borderColor: '#09090B',
-    borderRadius: 3,
   },
   stamp: {
     position: 'absolute',
@@ -512,23 +575,17 @@ const styles = StyleSheet.create({
     zIndex: 10,
     paddingHorizontal: 14,
     paddingVertical: 6,
-    borderWidth: 2.5,
-    borderColor: '#09090B',
-    borderRadius: 4,
   },
   stampLeft: { left: 18, transform: [{ rotate: '-10deg' }] },
   stampRight: { right: 18, transform: [{ rotate: '10deg' }] },
-  stampText: { color: '#09090B', fontSize: 17, fontWeight: '900', letterSpacing: 1 },
+  stampText: { fontSize: 17, fontWeight: '900', letterSpacing: 1 },
   cardBody: { gap: 5 },
   badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   tagPill: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderWidth: 1.5,
-    borderColor: '#09090B',
-    borderRadius: 3,
   },
-  tagText: { fontSize: 10, fontWeight: '900', color: '#09090B', textTransform: 'uppercase' },
+  tagText: { fontSize: 10, fontWeight: '900', textTransform: 'uppercase' },
   reasonText: { flex: 1, fontSize: 11, fontWeight: '800' },
   trackTitle: { fontSize: 18, fontWeight: '900', letterSpacing: -0.2 },
   trackArtist: { fontSize: 13, fontWeight: '700' },
@@ -546,5 +603,5 @@ const styles = StyleSheet.create({
   },
   circleAction: { width: 84, height: 56, alignItems: 'center', justifyContent: 'center', gap: 2 },
   pauseAction: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center' },
-  actionHint: { fontSize: 9, fontWeight: '900', color: '#09090B', letterSpacing: 0.6 },
+  actionHint: { fontSize: 9, fontWeight: '900', letterSpacing: 0.6 },
 });

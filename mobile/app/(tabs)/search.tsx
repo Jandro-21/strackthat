@@ -14,7 +14,7 @@ import { strackthatApi } from '../../src/api/client';
 import { TrackRow } from '../../src/components/TrackRow';
 import { usePlayerStore } from '../../src/store/usePlayerStore';
 import { useSettingsStore } from '../../src/store/useSettingsStore';
-import { brutalCardStyle } from '../../src/theme/themes';
+import { cardStyle } from '../../src/theme/themes';
 import { Track } from '../../src/types/music';
 
 export default function SearchScreen() {
@@ -72,20 +72,30 @@ export default function SearchScreen() {
             placeholderTextColor={theme.textMuted}
             returnKeyType="search"
             style={[
-              brutalCardStyle(theme, theme.borderSoft),
+              cardStyle(theme, theme.borderSoft),
               styles.input,
-              { backgroundColor: theme.surface, borderColor: theme.borderSoft, color: theme.text },
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.borderSoft,
+                borderRadius: theme.accentRadius,
+                color: theme.text,
+              },
             ]}
           />
           <Pressable
             onPress={runSearch}
             style={[
-              brutalCardStyle(theme),
+              cardStyle(theme),
               styles.searchBtn,
-              { backgroundColor: theme.accentLime, borderColor: '#09090B' },
+              {
+                backgroundColor: theme.accentLime,
+                borderColor: theme.accentBorderColor,
+                borderWidth: theme.accentBorderWidth,
+                borderRadius: theme.accentRadius,
+              },
             ]}
           >
-            <SearchIcon size={20} color="#09090B" strokeWidth={2.5} />
+            <SearchIcon size={20} color={theme.onAccent} strokeWidth={2.5} />
           </Pressable>
         </View>
 

@@ -18,7 +18,7 @@ import { TrackRow } from '../../src/components/TrackRow';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import { usePlayerStore } from '../../src/store/usePlayerStore';
 import { useSettingsStore } from '../../src/store/useSettingsStore';
-import { brutalCardStyle } from '../../src/theme/themes';
+import { cardStyle } from '../../src/theme/themes';
 import { Playlist, Track } from '../../src/types/music';
 
 export default function LibraryScreen() {
@@ -88,21 +88,23 @@ export default function LibraryScreen() {
           <Pressable
             onPress={() => setTab('liked')}
             style={[
-              brutalCardStyle(theme, tab === 'liked' ? theme.accentPink : theme.borderSoft),
+              cardStyle(theme, tab === 'liked' ? theme.accentPink : theme.borderSoft),
               styles.switchBtn,
               {
                 backgroundColor: tab === 'liked' ? theme.accentPink : theme.surface,
-                borderColor: tab === 'liked' ? '#09090B' : theme.borderSoft,
+                borderColor: tab === 'liked' ? theme.accentBorderColor : theme.borderSoft,
+                borderWidth: tab === 'liked' ? theme.accentBorderWidth : 1.5,
+                borderRadius: theme.accentRadius,
               },
             ]}
           >
             <Heart
               size={15}
-              color={tab === 'liked' ? '#09090B' : theme.text}
-              fill={tab === 'liked' ? '#09090B' : 'transparent'}
+              color={tab === 'liked' ? theme.onAccent : theme.text}
+              fill={tab === 'liked' ? theme.onAccent : 'transparent'}
               strokeWidth={2.5}
             />
-            <Text style={[styles.switchText, { color: tab === 'liked' ? '#09090B' : theme.text }]}>
+            <Text style={[styles.switchText, { color: tab === 'liked' ? theme.onAccent : theme.text }]}>
               ME GUSTA ({liked.length})
             </Text>
           </Pressable>
@@ -110,21 +112,23 @@ export default function LibraryScreen() {
           <Pressable
             onPress={() => setTab('playlists')}
             style={[
-              brutalCardStyle(theme, tab === 'playlists' ? theme.accentCyan : theme.borderSoft),
+              cardStyle(theme, tab === 'playlists' ? theme.accentCyan : theme.borderSoft),
               styles.switchBtn,
               {
                 backgroundColor: tab === 'playlists' ? theme.accentCyan : theme.surface,
-                borderColor: tab === 'playlists' ? '#09090B' : theme.borderSoft,
+                borderColor: tab === 'playlists' ? theme.accentBorderColor : theme.borderSoft,
+                borderWidth: tab === 'playlists' ? theme.accentBorderWidth : 1.5,
+                borderRadius: theme.accentRadius,
               },
             ]}
           >
             <ListMusic
               size={15}
-              color={tab === 'playlists' ? '#09090B' : theme.text}
+              color={tab === 'playlists' ? theme.onAccent : theme.text}
               strokeWidth={2.5}
             />
             <Text
-              style={[styles.switchText, { color: tab === 'playlists' ? '#09090B' : theme.text }]}
+              style={[styles.switchText, { color: tab === 'playlists' ? theme.onAccent : theme.text }]}
             >
               PLAYLISTS ({playlists.length})
             </Text>
@@ -187,7 +191,7 @@ export default function LibraryScreen() {
             }
             contentContainerStyle={{ paddingBottom: bottomPad }}
             ListEmptyComponent={
-              <View style={[brutalCardStyle(theme), styles.emptyCard, { backgroundColor: theme.surface }]}>
+              <View style={[cardStyle(theme), styles.emptyCard, { backgroundColor: theme.surface }]}>
                 <Text style={[styles.empty, { color: theme.textMuted }]}>
                   {email
                     ? 'Aún no hay playlists sincronizadas. Pulsa SINCRONIZAR arriba para traer tus playlists de Google / YouTube Music.'
@@ -198,7 +202,7 @@ export default function LibraryScreen() {
                     label="Conectar con Google"
                     onPress={() => router.push('/auth')}
                     bgColor={theme.accentLime}
-                    icon={<LogIn size={16} color="#09090B" strokeWidth={2.5} />}
+                    icon={<LogIn size={16} color={theme.onAccent} strokeWidth={2.5} />}
                   />
                 ) : null}
               </View>
@@ -206,7 +210,7 @@ export default function LibraryScreen() {
             renderItem={({ item }) => (
               <View
                 style={[
-                  brutalCardStyle(theme, theme.accentYellow),
+                  cardStyle(theme, theme.accentYellow),
                   styles.playlistCard,
                   { backgroundColor: theme.surface },
                 ]}
@@ -232,10 +236,15 @@ export default function LibraryScreen() {
                     <View
                       style={[
                         styles.sourceTag,
-                        { backgroundColor: item.ytPlaylistId ? theme.accentLime : theme.accentCyan },
+                        {
+                          backgroundColor: item.ytPlaylistId ? theme.accentLime : theme.accentCyan,
+                          borderColor: theme.accentBorderColor,
+                          borderWidth: theme.accentBorderWidth,
+                          borderRadius: theme.accentRadius,
+                        },
                       ]}
                     >
-                      <Text style={styles.sourceText}>
+                      <Text style={[styles.sourceText, { color: theme.onAccent }]}>
                         {item.ytPlaylistId ? 'YT MUSIC ✓' : item.source}
                       </Text>
                     </View>
@@ -266,10 +275,18 @@ export default function LibraryScreen() {
                         );
                       }
                     }}
-                    style={[styles.exportBtn, { backgroundColor: theme.accentYellow }]}
+                    style={[
+                      styles.exportBtn,
+                      {
+                        backgroundColor: theme.accentYellow,
+                        borderColor: theme.accentBorderColor,
+                        borderWidth: theme.accentBorderWidth,
+                        borderRadius: theme.accentRadius,
+                      },
+                    ]}
                   >
-                    <UploadCloud size={14} color="#09090B" strokeWidth={2.5} />
-                    <Text style={styles.exportText}>EXPORTAR A YT MUSIC</Text>
+                    <UploadCloud size={14} color={theme.onAccent} strokeWidth={2.5} />
+                    <Text style={[styles.exportText, { color: theme.onAccent }]}>EXPORTAR A YT MUSIC</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -326,11 +343,8 @@ const styles = StyleSheet.create({
   sourceTag: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderWidth: 1.5,
-    borderColor: '#09090B',
-    borderRadius: 3,
   },
-  sourceText: { fontSize: 10, fontWeight: '900', color: '#09090B' },
+  sourceText: { fontSize: 10, fontWeight: '900' },
   playlistSub: { fontSize: 12, fontWeight: '600' },
   exportBtn: {
     marginTop: 6,
@@ -340,9 +354,6 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 8,
     paddingHorizontal: 10,
-    borderWidth: 1.5,
-    borderColor: '#09090B',
-    borderRadius: 4,
   },
-  exportText: { fontSize: 11, fontWeight: '900', color: '#09090B', letterSpacing: 0.4 },
+  exportText: { fontSize: 11, fontWeight: '900', letterSpacing: 0.4 },
 });

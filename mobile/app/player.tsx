@@ -24,7 +24,7 @@ import {
 import { strackthatApi } from '../src/api/client';
 import { usePlayerStore } from '../src/store/usePlayerStore';
 import { useSettingsStore } from '../src/store/useSettingsStore';
-import { brutalCardStyle } from '../src/theme/themes';
+import { cardStyle } from '../src/theme/themes';
 
 function formatSec(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -74,12 +74,24 @@ export default function FullPlayerModal() {
         <View style={styles.topRow}>
           <Pressable
             onPress={() => router.back()}
-            style={[brutalCardStyle(theme), styles.iconBtn, { backgroundColor: theme.surface }]}
+            style={[cardStyle(theme), styles.iconBtn, { backgroundColor: theme.surface }]}
           >
             <ChevronDown size={22} color={theme.text} strokeWidth={2.5} />
           </Pressable>
-          <View style={[styles.badge, { backgroundColor: theme.accentYellow }]}>
-            <Text style={styles.badgeText}>STRACKTHAT • SEGUNDO PLANO</Text>
+          <View
+            style={[
+              styles.badge,
+              {
+                backgroundColor: theme.accentYellow,
+                borderColor: theme.accentBorderColor,
+                borderWidth: theme.accentBorderWidth,
+                borderRadius: theme.accentRadius,
+              },
+            ]}
+          >
+            <Text style={[styles.badgeText, { color: theme.onAccent }]}>
+              STRACKTHAT • SEGUNDO PLANO
+            </Text>
           </View>
           <Pressable
             onPress={async () => {
@@ -96,24 +108,25 @@ export default function FullPlayerModal() {
               }
             }}
             style={[
-              brutalCardStyle(theme),
+              cardStyle(theme),
               styles.iconBtn,
               {
                 backgroundColor: currentTrack.isLiked ? theme.accentPink : theme.surface,
-                borderColor: currentTrack.isLiked ? '#09090B' : theme.border,
+                borderColor: currentTrack.isLiked ? theme.accentBorderColor : theme.border,
+                borderWidth: currentTrack.isLiked ? theme.accentBorderWidth : theme.cardBorderWidth,
               },
             ]}
           >
             <Heart
               size={19}
-              color={currentTrack.isLiked ? '#09090B' : theme.accentPink}
-              fill={currentTrack.isLiked ? '#09090B' : 'transparent'}
+              color={currentTrack.isLiked ? theme.onAccent : theme.accentPink}
+              fill={currentTrack.isLiked ? theme.onAccent : 'transparent'}
               strokeWidth={2.5}
             />
           </Pressable>
         </View>
 
-        <View style={[brutalCardStyle(theme, theme.accentLime), styles.artWrap]}>
+        <View style={[cardStyle(theme, theme.accentLime), styles.artWrap]}>
           <Image source={{ uri: currentTrack.thumbnailUrl }} style={styles.artwork} />
         </View>
 
@@ -143,7 +156,11 @@ export default function FullPlayerModal() {
             }}
             style={[
               styles.barTrack,
-              { backgroundColor: theme.surfaceAlt, borderColor: theme.borderSoft },
+              {
+                backgroundColor: theme.surfaceAlt,
+                borderColor: theme.borderSoft,
+                borderRadius: theme.accentRadius,
+              },
             ]}
           >
             <View style={[styles.barFill, { width: `${pct}%`, backgroundColor: theme.accentLime }]} />
@@ -158,54 +175,79 @@ export default function FullPlayerModal() {
           <Pressable
             onPress={toggleShuffle}
             style={[
-              brutalCardStyle(theme),
+              cardStyle(theme),
               styles.smallCtrl,
               {
                 backgroundColor: shuffle ? theme.accentYellow : theme.surface,
-                borderColor: shuffle ? '#09090B' : theme.border,
+                borderColor: shuffle ? theme.accentBorderColor : theme.border,
+                borderWidth: shuffle ? theme.accentBorderWidth : theme.cardBorderWidth,
               },
             ]}
           >
-            <Shuffle size={18} color={shuffle ? '#09090B' : theme.text} strokeWidth={2.5} />
+            <Shuffle size={18} color={shuffle ? theme.onAccent : theme.text} strokeWidth={2.5} />
           </Pressable>
 
           <Pressable
             onPress={() => seekTo(positionSec - 10)}
-            style={[brutalCardStyle(theme), styles.smallCtrl, { backgroundColor: theme.surface }]}
+            style={[cardStyle(theme), styles.smallCtrl, { backgroundColor: theme.surface }]}
           >
             <RotateCcw size={18} color={theme.text} strokeWidth={2.5} />
           </Pressable>
 
           <Pressable
             onPress={playPrevious}
-            style={[brutalCardStyle(theme), styles.medCtrl, { backgroundColor: theme.accentCyan, borderColor: '#09090B' }]}
+            style={[
+              cardStyle(theme),
+              styles.medCtrl,
+              {
+                backgroundColor: theme.accentCyan,
+                borderColor: theme.accentBorderColor,
+                borderWidth: theme.accentBorderWidth,
+              },
+            ]}
           >
-            <SkipBack size={21} color="#09090B" strokeWidth={2.5} />
+            <SkipBack size={21} color={theme.onAccent} strokeWidth={2.5} />
           </Pressable>
 
           <Pressable
             onPress={togglePlayPause}
-            style={[brutalCardStyle(theme), styles.bigCtrl, { backgroundColor: theme.accentLime, borderColor: '#09090B' }]}
+            style={[
+              cardStyle(theme),
+              styles.bigCtrl,
+              {
+                backgroundColor: theme.accentLime,
+                borderColor: theme.accentBorderColor,
+                borderWidth: theme.accentBorderWidth,
+              },
+            ]}
           >
             {isBuffering && !isPlaying ? (
-              <ActivityIndicator size="large" color="#09090B" />
+              <ActivityIndicator size="large" color={theme.onAccent} />
             ) : isPlaying ? (
-              <Pause size={28} color="#09090B" strokeWidth={2.5} />
+              <Pause size={28} color={theme.onAccent} strokeWidth={2.5} />
             ) : (
-              <Play size={28} color="#09090B" fill="#09090B" strokeWidth={2.5} />
+              <Play size={28} color={theme.onAccent} fill={theme.onAccent} strokeWidth={2.5} />
             )}
           </Pressable>
 
           <Pressable
             onPress={playNext}
-            style={[brutalCardStyle(theme), styles.medCtrl, { backgroundColor: theme.accentCyan, borderColor: '#09090B' }]}
+            style={[
+              cardStyle(theme),
+              styles.medCtrl,
+              {
+                backgroundColor: theme.accentCyan,
+                borderColor: theme.accentBorderColor,
+                borderWidth: theme.accentBorderWidth,
+              },
+            ]}
           >
-            <SkipForward size={21} color="#09090B" strokeWidth={2.5} />
+            <SkipForward size={21} color={theme.onAccent} strokeWidth={2.5} />
           </Pressable>
 
           <Pressable
             onPress={() => seekTo(positionSec + 10)}
-            style={[brutalCardStyle(theme), styles.smallCtrl, { backgroundColor: theme.surface }]}
+            style={[cardStyle(theme), styles.smallCtrl, { backgroundColor: theme.surface }]}
           >
             <RotateCw size={19} color={theme.text} strokeWidth={2.5} />
           </Pressable>
@@ -221,13 +263,10 @@ const styles = StyleSheet.create({
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   iconBtn: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
   badge: {
-    borderWidth: 1.5,
-    borderColor: '#09090B',
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 4,
   },
-  badgeText: { fontSize: 10, fontWeight: '900', color: '#09090B', letterSpacing: 0.5 },
+  badgeText: { fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
   artWrap: { overflow: 'hidden', alignSelf: 'center', width: '100%', maxWidth: 320 },
   artwork: { width: '100%', aspectRatio: 1 },
   meta: { gap: 4 },

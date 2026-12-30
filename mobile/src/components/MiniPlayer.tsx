@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { Pause, Play, SkipForward } from 'lucide-react-native';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useSettingsStore } from '../store/useSettingsStore';
-import { brutalCardStyle } from '../theme/themes';
+import { cardStyle } from '../theme/themes';
 
 export function MiniPlayer() {
   const router = useRouter();
@@ -28,7 +28,7 @@ export function MiniPlayer() {
     <Pressable
       onPress={() => router.push('/player')}
       style={[
-        brutalCardStyle(theme, playbackError ? theme.accentPink : theme.accentLime),
+        cardStyle(theme, playbackError ? theme.accentPink : theme.accentLime),
         styles.container,
         { backgroundColor: theme.surface },
       ]}
@@ -36,7 +36,7 @@ export function MiniPlayer() {
       <View style={styles.row}>
         <Image
           source={{ uri: currentTrack.thumbnailUrl }}
-          style={[styles.cover, { borderColor: theme.borderSoft }]}
+          style={[styles.cover, { borderColor: theme.borderSoft, borderRadius: theme.coverRadius }]}
         />
         <View style={styles.info}>
           <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>
@@ -55,14 +55,22 @@ export function MiniPlayer() {
             e.stopPropagation();
             togglePlayPause();
           }}
-          style={[styles.ctrlBtn, { backgroundColor: theme.accentLime }]}
+          style={[
+            styles.ctrlBtn,
+            {
+              backgroundColor: theme.accentLime,
+              borderColor: theme.accentBorderColor,
+              borderWidth: theme.accentBorderWidth,
+              borderRadius: theme.accentRadius,
+            },
+          ]}
         >
           {isBuffering && !isPlaying ? (
-            <ActivityIndicator size="small" color="#09090B" />
+            <ActivityIndicator size="small" color={theme.onAccent} />
           ) : isPlaying ? (
-            <Pause size={17} color="#09090B" strokeWidth={2.5} />
+            <Pause size={17} color={theme.onAccent} strokeWidth={2.5} />
           ) : (
-            <Play size={17} color="#09090B" fill="#09090B" strokeWidth={2.5} />
+            <Play size={17} color={theme.onAccent} fill={theme.onAccent} strokeWidth={2.5} />
           )}
         </Pressable>
 
@@ -71,9 +79,17 @@ export function MiniPlayer() {
             e.stopPropagation();
             playNext();
           }}
-          style={[styles.ctrlBtn, { backgroundColor: theme.accentCyan }]}
+          style={[
+            styles.ctrlBtn,
+            {
+              backgroundColor: theme.accentCyan,
+              borderColor: theme.accentBorderColor,
+              borderWidth: theme.accentBorderWidth,
+              borderRadius: theme.accentRadius,
+            },
+          ]}
         >
-          <SkipForward size={17} color="#09090B" strokeWidth={2.5} />
+          <SkipForward size={17} color={theme.onAccent} strokeWidth={2.5} />
         </Pressable>
       </View>
 
@@ -99,7 +115,6 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderWidth: 1.5,
-    borderRadius: 4,
   },
   info: {
     flex: 1,
@@ -116,9 +131,6 @@ const styles = StyleSheet.create({
   ctrlBtn: {
     width: 36,
     height: 36,
-    borderWidth: 1.5,
-    borderColor: '#09090B',
-    borderRadius: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },

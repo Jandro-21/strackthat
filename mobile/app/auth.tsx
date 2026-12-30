@@ -34,7 +34,7 @@ import { BrutalButton } from '../src/components/BrutalButton';
 import { clearWebViewCookies, getWebViewCookies } from '../modules/yt-cookie-bridge';
 import { useAuthStore } from '../src/store/useAuthStore';
 import { useSettingsStore } from '../src/store/useSettingsStore';
-import { brutalCardStyle, StrackTheme } from '../src/theme/themes';
+import { cardStyle, StrackTheme } from '../src/theme/themes';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -148,7 +148,7 @@ function GoogleOAuthCard({
       onPress={() => promptAsync()}
       disabled={!request || busy}
       bgColor={theme.accentCyan}
-      icon={<ShieldCheck size={18} color="#0A0A0A" strokeWidth={2.5} />}
+      icon={<ShieldCheck size={18} color={theme.onAccent} strokeWidth={2.5} />}
     />
   );
 }
@@ -356,7 +356,7 @@ export default function GoogleAuthModal() {
           </View>
           <Pressable
             onPress={() => router.back()}
-            style={[brutalCardStyle(theme), styles.closeBtn, { backgroundColor: theme.surface }]}
+            style={[cardStyle(theme), styles.closeBtn, { backgroundColor: theme.surface }]}
           >
             <X size={20} color={theme.text} strokeWidth={2.5} />
           </Pressable>
@@ -365,16 +365,28 @@ export default function GoogleAuthModal() {
         {email ? (
           <View
             style={[
-              brutalCardStyle(theme, theme.accentLime),
+              cardStyle(theme, theme.accentLime),
               styles.activeBanner,
               { backgroundColor: theme.surfaceAlt },
             ]}
           >
             {activeAvatar ? (
-              <Image source={{ uri: activeAvatar }} style={styles.bannerAvatar} />
+              <Image
+                source={{ uri: activeAvatar }}
+                style={[styles.bannerAvatar, { borderColor: theme.accentLime }]}
+              />
             ) : (
-              <View style={[styles.bannerAvatarFallback, { backgroundColor: theme.accentLime }]}>
-                <User size={20} color="#09090B" strokeWidth={2.5} />
+              <View
+                style={[
+                  styles.bannerAvatarFallback,
+                  {
+                    backgroundColor: theme.accentLime,
+                    borderColor: theme.accentBorderColor,
+                    borderWidth: theme.accentBorderWidth,
+                  },
+                ]}
+              >
+                <User size={20} color={theme.onAccent} strokeWidth={2.5} />
               </View>
             )}
             <View style={{ flex: 1 }}>
@@ -387,17 +399,25 @@ export default function GoogleAuthModal() {
             </View>
             <Pressable
               onPress={handleLogout}
-              style={[styles.logoutChip, { backgroundColor: theme.accentPink }]}
+              style={[
+                styles.logoutChip,
+                {
+                  backgroundColor: theme.accentPink,
+                  borderColor: theme.accentBorderColor,
+                  borderWidth: theme.accentBorderWidth,
+                  borderRadius: theme.accentRadius,
+                },
+              ]}
             >
-              <LogOut size={14} color="#09090B" strokeWidth={2.5} />
-              <Text style={styles.logoutChipText}>SALIR</Text>
+              <LogOut size={14} color={theme.onAccent} strokeWidth={2.5} />
+              <Text style={[styles.logoutChipText, { color: theme.onAccent }]}>SALIR</Text>
             </Pressable>
           </View>
         ) : null}
 
         {/* Selector rápido de cuentas guardadas */}
         {accounts.length > 0 ? (
-          <View style={[brutalCardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
+          <View style={[cardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
             <Text style={[styles.cardTitle, { color: theme.text }]}>
               Cuentas vinculadas (1 toque)
             </Text>
@@ -413,23 +433,38 @@ export default function GoogleAuthModal() {
                     styles.accountRow,
                     {
                       backgroundColor: selected ? theme.accentLime : theme.surfaceAlt,
-                      borderColor: selected ? '#09090B' : theme.borderSoft,
+                      borderColor: selected ? theme.accentBorderColor : theme.borderSoft,
+                      borderWidth: selected ? theme.accentBorderWidth : 1.5,
+                      borderRadius: theme.accentRadius,
                     },
                   ]}
                 >
                   {pic ? (
-                    <Image source={{ uri: pic }} style={styles.accountAvatar} />
+                    <Image
+                      source={{ uri: pic }}
+                      style={[
+                        styles.accountAvatar,
+                        {
+                          borderColor: selected ? theme.accentBorderColor : theme.borderSoft,
+                          borderWidth: selected ? theme.accentBorderWidth : 1.5,
+                        },
+                      ]}
+                    />
                   ) : (
                     <View
                       style={[
                         styles.accountAvatarFallback,
-                        { backgroundColor: selected ? '#09090B' : theme.accentCyan },
+                        {
+                          backgroundColor: selected ? theme.onAccent : theme.accentCyan,
+                          borderColor: selected ? theme.accentBorderColor : theme.borderSoft,
+                          borderWidth: selected ? theme.accentBorderWidth : 1.5,
+                        },
                       ]}
                     >
                       <Text
                         style={[
                           styles.accountAvatarLetter,
-                          { color: selected ? theme.accentLime : '#09090B' },
+                          { color: selected ? theme.accentLime : theme.onAccent },
                         ]}
                       >
                         {(acc.channelTitle || 'C').charAt(0).toUpperCase()}
@@ -441,7 +476,7 @@ export default function GoogleAuthModal() {
                       numberOfLines={1}
                       style={[
                         styles.accountName,
-                        { color: selected ? '#0A0A0A' : theme.text },
+                        { color: selected ? theme.onAccent : theme.text },
                       ]}
                     >
                       {acc.channelTitle}
@@ -450,14 +485,14 @@ export default function GoogleAuthModal() {
                       numberOfLines={1}
                       style={[
                         styles.accountHandle,
-                        { color: selected ? '#1A1A1A' : theme.textMuted },
+                        { color: selected ? theme.onAccent : theme.textMuted },
                       ]}
                     >
                       {acc.handle || (acc.hasInnerTubeSession ? 'YouTube Music sincronizado' : 'Perfil Strackthat')}
                     </Text>
                   </View>
                   {selected ? (
-                    <CheckCircle2 size={20} color="#0A0A0A" strokeWidth={2.5} />
+                    <CheckCircle2 size={20} color={theme.onAccent} strokeWidth={2.5} />
                   ) : null}
                 </Pressable>
               );
@@ -466,7 +501,7 @@ export default function GoogleAuthModal() {
         ) : null}
 
         {/* Selector directo de Google AccountChooser */}
-        <View style={[brutalCardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
+        <View style={[cardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
           <View style={styles.cardHead}>
             <Globe size={18} color={theme.accentLime} strokeWidth={2.5} />
             <Text style={[styles.cardTitle, { color: theme.text }]}>
@@ -492,7 +527,7 @@ export default function GoogleAuthModal() {
             }}
             disabled={busy}
             bgColor={theme.accentLime}
-            icon={<LogIn size={18} color="#0A0A0A" strokeWidth={2.5} />}
+            icon={<LogIn size={18} color={theme.onAccent} strokeWidth={2.5} />}
           />
 
           {HAS_NATIVE_GOOGLE_OAUTH ? (
@@ -505,7 +540,7 @@ export default function GoogleAuthModal() {
               onPress={handleLogout}
               disabled={busy}
               bgColor={theme.accentPink}
-              icon={<LogOut size={16} color="#09090B" strokeWidth={2.5} />}
+              icon={<LogOut size={16} color={theme.onAccent} strokeWidth={2.5} />}
             />
           ) : null}
         </View>
@@ -513,7 +548,7 @@ export default function GoogleAuthModal() {
         {/* Opción secundaria discreta sin Google */}
         <Pressable
           onPress={() => setShowLocalFallback((v) => !v)}
-          style={[styles.secondaryToggle, { borderColor: theme.borderSoft }]}
+          style={[styles.secondaryToggle, { borderColor: theme.borderSoft, borderRadius: theme.accentRadius }]}
         >
           <KeyRound size={14} color={theme.textMuted} strokeWidth={2.2} />
           <Text style={[styles.secondaryToggleText, { color: theme.textMuted }]}>
@@ -523,7 +558,7 @@ export default function GoogleAuthModal() {
         </Pressable>
 
         {showLocalFallback ? (
-          <View style={[brutalCardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
+          <View style={[cardStyle(theme), styles.card, { backgroundColor: theme.surface }]}>
             <TextInput
               value={demoEmail}
               onChangeText={setDemoEmail}
@@ -536,6 +571,7 @@ export default function GoogleAuthModal() {
                 {
                   backgroundColor: theme.surfaceAlt,
                   borderColor: theme.borderSoft,
+                  borderRadius: theme.accentRadius,
                   color: theme.text,
                 },
               ]}
@@ -556,25 +592,46 @@ export default function GoogleAuthModal() {
         animationType="slide"
         onRequestClose={() => setShowWebLogin(false)}
       >
-        <SafeAreaView style={{ flex: 1, backgroundColor: '#0A0A0A' }} edges={['top', 'bottom']}>
-          <View style={styles.webHeader}>
-            <Text style={styles.webTitle}>SELECCIONAR CUENTA GOOGLE</Text>
+        <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }} edges={['top', 'bottom']}>
+          <View
+            style={[
+              styles.webHeader,
+              { backgroundColor: theme.surface, borderBottomColor: theme.borderSoft },
+            ]}
+          >
+            <Text style={[styles.webTitle, { color: theme.text }]}>SELECCIONAR CUENTA GOOGLE</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Pressable
                 onPress={() => {
                   webViewRef.current?.injectJavaScript(EXTRACT_SESSION_JS);
                   tryNativeCookieCapture();
                 }}
-                style={[styles.webBtn, { backgroundColor: '#C8FF00' }]}
+                style={[
+                  styles.webBtn,
+                  {
+                    backgroundColor: theme.accentLime,
+                    borderColor: theme.accentBorderColor,
+                    borderWidth: theme.accentBorderWidth,
+                    borderRadius: theme.accentRadius,
+                  },
+                ]}
               >
-                <RefreshCw size={15} color="#0A0A0A" strokeWidth={2.5} />
-                <Text style={styles.webBtnText}>Listo</Text>
+                <RefreshCw size={15} color={theme.onAccent} strokeWidth={2.5} />
+                <Text style={[styles.webBtnText, { color: theme.onAccent }]}>Listo</Text>
               </Pressable>
               <Pressable
                 onPress={() => setShowWebLogin(false)}
-                style={[styles.webBtn, { backgroundColor: '#FF4D8D' }]}
+                style={[
+                  styles.webBtn,
+                  {
+                    backgroundColor: theme.accentPink,
+                    borderColor: theme.accentBorderColor,
+                    borderWidth: theme.accentBorderWidth,
+                    borderRadius: theme.accentRadius,
+                  },
+                ]}
               >
-                <X size={16} color="#0A0A0A" strokeWidth={2.5} />
+                <X size={16} color={theme.onAccent} strokeWidth={2.5} />
               </Pressable>
             </View>
           </View>
@@ -603,9 +660,9 @@ export default function GoogleAuthModal() {
             onMessage={handleWebMessage}
             startInLoadingState
             renderLoading={() => (
-              <View style={styles.webLoading}>
-                <ActivityIndicator size="large" color="#C8FF00" />
-                <Text style={{ color: '#FFFFFF', fontWeight: '800', marginTop: 10 }}>
+              <View style={[styles.webLoading, { backgroundColor: theme.bg }]}>
+                <ActivityIndicator size="large" color={theme.accentLime} />
+                <Text style={{ color: theme.text, fontWeight: '800', marginTop: 10 }}>
                   Cargando cuentas de Google...
                 </Text>
               </View>
@@ -639,14 +696,11 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 21,
     borderWidth: 2,
-    borderColor: '#C8FF00',
   },
   bannerAvatarFallback: {
     width: 42,
     height: 42,
     borderRadius: 21,
-    borderWidth: 2,
-    borderColor: '#09090B',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -658,14 +712,10 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderWidth: 2,
-    borderColor: '#09090B',
-    borderRadius: 4,
   },
   logoutChipText: {
     fontSize: 11,
     fontWeight: '900',
-    color: '#09090B',
   },
   card: { padding: 16, gap: 12 },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -684,22 +734,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     padding: 12,
-    borderWidth: 1.5,
-    borderRadius: 6,
   },
   accountAvatar: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    borderWidth: 1.5,
-    borderColor: '#09090B',
   },
   accountAvatarFallback: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    borderWidth: 1.5,
-    borderColor: '#09090B',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -728,26 +772,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 14,
     paddingVertical: 10,
-    backgroundColor: '#121214',
     borderBottomWidth: 2,
-    borderBottomColor: '#2A2A2E',
   },
-  webTitle: { color: '#FFFFFF', fontSize: 12, fontWeight: '900', letterSpacing: 0.6 },
+  webTitle: { fontSize: 12, fontWeight: '900', letterSpacing: 0.6 },
   webBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 3,
-    borderWidth: 1.5,
-    borderColor: '#0A0A0A',
   },
-  webBtnText: { color: '#0A0A0A', fontSize: 11, fontWeight: '900', textTransform: 'uppercase' },
+  webBtnText: { fontSize: 11, fontWeight: '900', textTransform: 'uppercase' },
   webLoading: {
     position: 'absolute',
     inset: 0,
-    backgroundColor: '#0A0A0A',
     alignItems: 'center',
     justifyContent: 'center',
   },

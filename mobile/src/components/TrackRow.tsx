@@ -2,7 +2,7 @@ import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AudioLines, Heart, Play } from 'lucide-react-native';
 import { useSettingsStore } from '../store/useSettingsStore';
-import { brutalRowStyle } from '../theme/themes';
+import { pressTransform, rowStyle } from '../theme/themes';
 import { Track } from '../types/music';
 
 interface TrackRowProps {
@@ -26,17 +26,23 @@ export function TrackRow({ track, isActive = false, onPress, onLikePress }: Trac
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [
-        brutalRowStyle(theme, isActive),
+        rowStyle(theme, isActive),
         styles.row,
         {
           backgroundColor: isActive ? theme.surfaceAlt : theme.surface,
-          transform: pressed ? [{ scale: 0.99 }] : [],
+          transform: pressTransform(theme, pressed),
         },
       ]}
     >
       <Image
         source={{ uri: track.thumbnailUrl }}
-        style={[styles.cover, { borderColor: isActive ? theme.accentLime : theme.borderSoft }]}
+        style={[
+          styles.cover,
+          {
+            borderColor: isActive ? theme.accentLime : theme.borderSoft,
+            borderRadius: theme.coverRadius,
+          },
+        ]}
       />
       <View style={styles.meta}>
         <Text numberOfLines={1} style={[styles.title, { color: isActive ? theme.accentLime : theme.text }]}>
@@ -68,12 +74,14 @@ export function TrackRow({ track, isActive = false, onPress, onLikePress }: Trac
           styles.playBadge,
           {
             backgroundColor: isActive ? theme.accentLime : theme.surfaceAlt,
-            borderColor: isActive ? '#09090B' : theme.borderSoft,
+            borderColor: isActive ? theme.accentBorderColor : theme.borderSoft,
+            borderWidth: isActive ? theme.accentBorderWidth : 1.5,
+            borderRadius: theme.accentRadius,
           },
         ]}
       >
         {isActive ? (
-          <AudioLines size={15} color="#09090B" strokeWidth={2.5} />
+          <AudioLines size={15} color={theme.onAccent} strokeWidth={2.5} />
         ) : (
           <Play size={13} color={theme.text} fill={theme.text} strokeWidth={2.5} />
         )}
@@ -94,7 +102,6 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderWidth: 1.5,
-    borderRadius: 4,
   },
   meta: {
     flex: 1,
@@ -127,7 +134,6 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderWidth: 1.5,
-    borderRadius: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },
